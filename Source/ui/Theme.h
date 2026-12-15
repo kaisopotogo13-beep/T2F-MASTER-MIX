@@ -34,7 +34,21 @@ namespace t2f::ui
             bold      = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowBold_ttf, BinaryData::BarlowBold_ttfSize);
             condensed = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedMedium_ttf, BinaryData::BarlowSemiCondensedMedium_ttfSize);
         }
-        static Fonts& get() { static Fonts f; return f; }
+        ~Fonts() { if (instance == this) instance = nullptr; }
+        // une seule instance, partagée par les fenêtres ouvertes et libérée à leur fermeture
+        // (pas de police statique : évite un plantage au déchargement du plugin)
+        static Fonts& get()
+        {
+            if (instance == nullptr) { jassertfalse; static Fonts fallback; return fallback; }
+            return *instance;
+        }
+        inline static Fonts* instance = nullptr;
+    };
+
+    struct FontsHolder
+    {
+        FontsHolder() { Fonts::instance = fonts.get(); }
+        juce::SharedResourcePointer<Fonts> fonts;
     };
 
     enum class W { regular, medium, semibold, bold, condensed };

@@ -24,6 +24,7 @@ private:
     void setUiScale (float s);
 
     T2FMasterMixProcessor& proc;
+    t2f::ui::FontsHolder fontsHolder;
     t2f::ui::LookAndFeel lnf;
     juce::OpenGLContext gl;
     juce::TooltipWindow tooltips { this, 600 };
