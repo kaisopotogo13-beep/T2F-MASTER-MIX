@@ -95,7 +95,20 @@ struct DenoiseState {
   float mem_hp_x[2];
   float lastg[NB_BANDS];
   RNNState rnn;
+  /* T2F : réglage de la force du débruitage (mélange spectral aligné) */
+  float t2f_strength;
+  float t2f_exponent;
+  float t2f_reduction;
 };
+
+void rnnoise_t2f_set(DenoiseState *st, float strength, float exponent) {
+  st->t2f_strength = strength < 0 ? 0 : (strength > 1 ? 1 : strength);
+  st->t2f_exponent = exponent < 0.25f ? 0.25f : exponent;
+}
+
+float rnnoise_t2f_reduction(const DenoiseState *st) {
+  return st->t2f_reduction;
+}
 
 static void compute_band_energy(float *bandE, const kiss_fft_cpx *X) {
   int i;
@@ -270,6 +283,9 @@ int rnnoise_init(DenoiseState *st, RNNModel *model) {
   st->rnn.vad_gru_state = calloc(sizeof(float), st->rnn.model->vad_gru_size);
   st->rnn.noise_gru_state = calloc(sizeof(float), st->rnn.model->noise_gru_size);
   st->rnn.denoise_gru_state = calloc(sizeof(float), st->rnn.model->denoise_gru_size);
+  st->t2f_strength = 1.f;
+  st->t2f_exponent = 1.f;
+  st->t2f_reduction = 0.f;
   return 0;
 }
 
@@ -472,21 +488,27 @@ float rnnoise_process_frame(DenoiseState *st, float *out, const float *in) {
   biquad(x, st->mem_hp_x, in, b_hp, a_hp, FRAME_SIZE);
   silence = compute_frame_features(st, X, P, Ex, Ep, Exp, features, x);
 
+  st->t2f_reduction = 0;
   if (!silence) {
+    kiss_fft_cpx X0[FREQ_SIZE];
+    float s = st->t2f_strength;
+    float sumg = 0;
+    for (i=0;i<FREQ_SIZE;i++) X0[i] = X[i];
     compute_rnn(&st->rnn, g, &vad_prob, features);
     pitch_filter(X, P, Ex, Ep, Exp, g);
     for (i=0;i<NB_BANDS;i++) {
       float alpha = .6f;
       g[i] = MAX16(g[i], alpha*st->lastg[i]);
       st->lastg[i] = g[i];
+      if (st->t2f_exponent != 1.f) g[i] = (float)pow(g[i] > 0 ? g[i] : 0, st->t2f_exponent);
+      sumg += g[i];
     }
+    st->t2f_reduction = s * (1.f - sumg / NB_BANDS);
     interp_band_gain(gf, g);
-#if 1
     for (i=0;i<FREQ_SIZE;i++) {
-      X[i].r *= gf[i];
-      X[i].i *= gf[i];
+      X[i].r = X0[i].r + s * (X[i].r * gf[i] - X0[i].r);
+      X[i].i = X0[i].i + s * (X[i].i * gf[i] - X0[i].i);
     }
-#endif
   }
 
   frame_synthesis(st, out, X);

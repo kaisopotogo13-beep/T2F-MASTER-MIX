@@ -86,6 +86,10 @@ RNNOISE_EXPORT DenoiseState *rnnoise_create(RNNModel *model);
  */
 RNNOISE_EXPORT void rnnoise_destroy(DenoiseState *st);
 
+/* Ajouts T2F : force (0..1), exposant des gains, réduction moyenne du dernier bloc */
+RNNOISE_EXPORT void rnnoise_t2f_set(DenoiseState *st, float strength, float exponent);
+RNNOISE_EXPORT float rnnoise_t2f_reduction(const DenoiseState *st);
+
 /**
  * Denoise a frame of samples
  *

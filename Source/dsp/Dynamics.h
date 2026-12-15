@@ -1,0 +1,478 @@
+#pragma once
+#include "Common.h"
+
+namespace t2f::dsp
+{
+    // Biquad à coefficients interpolés (évite les « clics » quand le gain bouge)
+    struct SmoothBiquad
+    {
+        Biquad f[2];
+        void reset() { f[0].reset(); f[1].reset(); }
+        template <typename Fn> void design (Fn&& fn) { Biquad t; fn (t); for (auto& b : f) { b.b0 = t.b0; b.b1 = t.b1; b.b2 = t.b2; b.a1 = t.a1; b.a2 = t.a2; } }
+    };
+
+    //==========================================================================
+    // De-esser à bande séparée : détecte les sifflantes autour de la fréquence
+    // choisie et n'atténue que la partie aiguë (le corps de la voix est intact).
+    class DeEsser
+    {
+    public:
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate;
+            for (auto& c : ch) { c.split.set (sr, 5000.0); c.split.reset(); c.det.reset(); c.full.reset(); }
+            bandEnv.set (sr, 0.3f, 35.0f); fullEnv.set (sr, 5.0f, 80.0f);
+            gA = timeCoef (sr, 0.5f); gR = timeCoef (sr, 45.0f);
+            gain = 1.0f; lastF = -1.0f;
+        }
+
+        void setParams (float amount01, float freqHz)
+        {
+            amount = amount01;
+            if (std::abs (freqHz - lastF) > 1.0f)
+            {
+                lastF = freqHz;
+                for (auto& c : ch) { c.split.retune (sr, freqHz * 0.72); c.det.bandpass (sr, freqHz, 1.3); c.full.highpass (sr, 150.0, 0.7); }
+            }
+            thr = 0.55f - 0.35f * amount01;     // rapport bande / total au-delà duquel on agit
+            maxRed = 4.0f + 14.0f * amount01;   // réduction maximale (dB)
+        }
+
+        void process (float* const* data, int numCh, int n) noexcept
+        {
+            numCh = std::min (numCh, 2);
+            float peakRed = 0.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                float b = 0.0f, f = 0.0f;
+                for (int c = 0; c < numCh; ++c)
+                {
+                    const float x = data[c][i];
+                    b = std::max (b, std::abs (ch[(size_t) c].det.process (x)));
+                    f = std::max (f, std::abs (ch[(size_t) c].full.process (x)));
+                }
+                const float be = bandEnv.process (b), fe = fullEnv.process (f);
+                float target = 1.0f;
+                if (amount > 0.001f && be > 1.0e-4f)
+                {
+                    const float ratio = be / (fe + 1.0e-5f);
+                    if (ratio > thr) target = dbToGain (-std::min (maxRed, 20.0f * std::log10 (ratio / thr) * 2.5f));
+                }
+                gain = target + (target < gain ? gA : gR) * (gain - target);
+                peakRed = std::max (peakRed, 1.0f - gain);
+                for (int c = 0; c < numCh; ++c)
+                {
+                    float lo, hi;
+                    ch[(size_t) c].split.process (data[c][i], lo, hi);
+                    data[c][i] = lo + hi * gain;
+                }
+            }
+            reductionDb = -gainToDb (1.0f - peakRed, -40.0f);
+        }
+
+        float reductionDb = 0.0f;
+
+    private:
+        struct Chan { LR4 split; Biquad det, full; };
+        std::array<Chan, 2> ch;
+        Envelope bandEnv, fullEnv;
+        double sr = 48000.0;
+        float amount = 0, thr = 0.4f, maxRed = 10.0f, gA = 0, gR = 0, gain = 1.0f, lastF = -1.0f;
+    };
+
+    //==========================================================================
+    // Clarity : passe-haut adapté à la voix, nettoyage dynamique de la « boue »
+    // (bas-médiums) et présence, + récupération des harmoniques après débruitage.
+    class Clarity
+    {
+    public:
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate;
+            for (auto& c : ch) { c.hp1.reset(); c.hp2.reset(); c.mud.reset(); c.pres.reset(); c.mudDet.reset(); c.exBand.reset(); c.exHp.reset();
+                                 c.exBand.bandpass (sr, 4200.0, 0.7); c.exHp.highpass (sr, 2500.0, 0.7); }
+            lastMud = -1.0f;
+            mudEnv.set (sr, 10.0f, 150.0f); fullEnv.set (sr, 10.0f, 150.0f);
+            counter = 0; mudGainDb = 0.0f;
+        }
+
+        void setParams (float clarity01, const VoiceProfile& vp, bool harmonicRecovery, float denoiseReduction01)
+        {
+            amount = clarity01; prof = vp;
+            recover = harmonicRecovery ? juce::jlimit (0.0f, 1.0f, denoiseReduction01 * 1.6f + 0.15f) : 0.0f;
+        }
+
+        void process (float* const* data, int numCh, int n) noexcept
+        {
+            numCh = std::min (numCh, 2);
+            for (int i = 0; i < n; ++i)
+            {
+                if ((counter++ & 31) == 0) updateFilters();
+
+                float md = 0.0f, fl = 0.0f;
+                for (int c = 0; c < numCh; ++c)
+                {
+                    auto& s = ch[(size_t) c];
+                    float x = data[c][i];
+                    x = s.hp2.process (s.hp1.process (x));
+                    md = std::max (md, std::abs (s.mudDet.process (x)));
+                    fl = std::max (fl, std::abs (x));
+                    x = s.pres.process (s.mud.process (x));
+
+                    if (recover > 0.0f)
+                    {
+                        // excitation douce de la bande 2,5 – 7 kHz (harmoniques perdues)
+                        const float band = s.exBand.process (x);
+                        const float ex = s.exHp.process (band - std::tanh (band * 4.0f) * 0.25f);
+                        x += ex * recover * 3.0f;
+                    }
+                    data[c][i] = x;
+                }
+                mudLevel = mudEnv.process (md);
+                fullLevel = fullEnv.process (fl);
+            }
+        }
+
+        // pour l'affichage
+        float hpFreq = 20.0f, mudGainDb = 0.0f, presGainDb = 0.0f;
+
+    private:
+        void updateFilters()
+        {
+            hpFreq = 20.0f + (prof.hpf - 20.0f) * std::min (1.0f, amount * 1.6f);
+            // la boue est réduite davantage quand elle domine le signal
+            const float ratioDb = gainToDb (mudLevel + 1.0e-6f) - gainToDb (fullLevel + 1.0e-6f);
+            const float dyn = juce::jlimit (0.0f, 1.0f, (ratioDb + 9.0f) / 6.0f);
+            const float targetMud = -amount * (2.0f + 4.0f * dyn);
+            mudGainDb += 0.2f * (targetMud - mudGainDb);
+            presGainDb = amount * 3.5f;
+            for (auto& s : ch)
+            {
+                setCoefs (s.hp1, [&] (Biquad& b) { b.highpass (sr, hpFreq, 0.54119610); });
+                setCoefs (s.hp2, [&] (Biquad& b) { b.highpass (sr, hpFreq, 1.30656296); });
+                setCoefs (s.mud,  [&] (Biquad& b) { b.peak (sr, prof.mudFreq, 1.1, mudGainDb); });
+                setCoefs (s.pres, [&] (Biquad& b) { b.peak (sr, prof.presenceFreq, 0.8, presGainDb); });
+            }
+            if (std::abs (prof.mudFreq - lastMud) > 1.0f) { lastMud = prof.mudFreq; for (auto& s : ch) s.mudDet.bandpass (sr, prof.mudFreq, 1.2); }
+        }
+        template <typename Fn> static void setCoefs (Biquad& d, Fn&& fn) { Biquad t; fn (t); d.b0 = t.b0; d.b1 = t.b1; d.b2 = t.b2; d.a1 = t.a1; d.a2 = t.a2; }
+
+        struct Chan { Biquad hp1, hp2, mud, pres, mudDet, exBand, exHp; };
+        std::array<Chan, 2> ch;
+        Envelope mudEnv, fullEnv;
+        VoiceProfile prof = getProfile (0);
+        double sr = 48000.0;
+        float amount = 0.5f, recover = 0.0f, mudLevel = 0, fullLevel = 0, lastMud = -1.0f;
+        unsigned counter = 0;
+    };
+
+    //==========================================================================
+    // Compresseur optique : genou doux, relâchement à deux étages dépendant
+    // du programme (comme une cellule LA-2A), gain de compensation automatique.
+    class OptoCompressor
+    {
+    public:
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate; grFast = grSlow = 0.0f; held = 0.0f;
+            rms.set (sr, 2.0f, 30.0f);
+        }
+
+        void setParams (float amount01, float ratio_, float attackMs, float releaseMs)
+        {
+            amount = amount01;
+            thr = -6.0f - 34.0f * amount01;
+            ratio = ratio_;
+            aA = timeCoef (sr, attackMs);
+            aRf = timeCoef (sr, releaseMs);
+            aRs = timeCoef (sr, releaseMs * 5.0f);
+            // compensation : 60 % de la réduction obtenue sur un signal à -18 dBFS
+            makeupDb = amount01 > 0.0f ? 0.6f * staticGr (-18.0f) : 0.0f;
+        }
+
+        void process (float* const* data, int numCh, int n) noexcept
+        {
+            numCh = std::min (numCh, 2);
+            float peakGr = 0.0f;
+            const float mk = dbToGain (makeupDb);
+            for (int i = 0; i < n; ++i)
+            {
+                float d = 0.0f;
+                for (int c = 0; c < numCh; ++c) d = std::max (d, std::abs (data[c][i]));
+                const float lvl = gainToDb (rms.process (d), -120.0f);
+                const float gr = amount > 0.0f ? staticGr (lvl) : 0.0f;
+
+                if (gr > grFast) grFast = gr + aA * (grFast - gr);
+                else             grFast = gr + aRf * (grFast - gr);
+                // l'étage lent « se charge » quand la compression dure
+                held = std::min (1.0f, held + (gr > 1.0f ? 0.00002f : -0.00001f) * (float) (48000.0 / sr));
+                held = std::max (0.0f, held);
+                if (gr > grSlow) grSlow = gr + aA * (grSlow - gr);
+                else             grSlow = gr + aRs * (grSlow - gr);
+                const float g = grFast + held * std::max (0.0f, grSlow - grFast);
+
+                peakGr = std::max (peakGr, g);
+                const float k = dbToGain (-g) * mk;
+                for (int c = 0; c < numCh; ++c) data[c][i] *= k;
+            }
+            grDb = peakGr;
+        }
+
+        float grDb = 0.0f;
+
+    private:
+        float staticGr (float x) const
+        {
+            const float knee = 8.0f, d = x - thr;
+            if (2.0f * d < -knee) return 0.0f;
+            if (2.0f * std::abs (d) <= knee) { const float t = d + knee * 0.5f; return (1.0f - 1.0f / ratio) * t * t / (2.0f * knee); }
+            return d * (1.0f - 1.0f / ratio);
+        }
+        Envelope rms;
+        double sr = 48000.0;
+        float amount = 0, thr = -18, ratio = 3, aA = 0, aRf = 0, aRs = 0, makeupDb = 0, grFast = 0, grSlow = 0, held = 0;
+    };
+
+    //==========================================================================
+    // EQ dynamique 3 bandes (la 3e = « Air Band », en plateau ou en cloche).
+    // Mode dynamique : les creux n'agissent que lorsque la bande est trop forte,
+    // les bosses que lorsqu'elle manque.
+    class DynamicEQ
+    {
+    public:
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate;
+            for (auto& b : bands) { for (auto& c : b.f) c.reset(); for (auto& c : b.det) c.reset(); b.env.set (sr, 5.0f, 120.0f); b.ref.set (sr, 300.0f, 1500.0f); b.applied = 0.0f; }
+            full.set (sr, 300.0f, 1500.0f);
+            counter = 0;
+        }
+
+        void setParams (bool dynamic_, bool shelf3, const std::array<float, 3>& f, const std::array<float, 3>& g)
+        {
+            dynamic = dynamic_; shelf = shelf3;
+            for (int b = 0; b < 3; ++b)
+            {
+                auto& B = bands[(size_t) b];
+                if (std::abs (f[(size_t) b] - B.freq) > 0.5f)
+                {
+                    B.freq = f[(size_t) b];
+                    for (auto& d : B.det) d.bandpass (sr, B.freq, b == 2 ? 0.7 : 1.2);
+                }
+                B.gain = g[(size_t) b];
+            }
+        }
+
+        void process (float* const* data, int numCh, int n) noexcept
+        {
+            numCh = std::min (numCh, 2);
+            for (int i = 0; i < n; ++i)
+            {
+                if ((counter++ & 31) == 0) update();
+                float fl = 0.0f;
+                for (int c = 0; c < numCh; ++c) fl = std::max (fl, std::abs (data[c][i]));
+                fullLevel = full.process (fl);
+                for (auto& B : bands)
+                {
+                    float d = 0.0f;
+                    for (int c = 0; c < numCh; ++c) d = std::max (d, std::abs (B.det[(size_t) c].process (data[c][i])));
+                    B.level = B.env.process (d);
+                    B.refLevel = B.ref.process (d);
+                    for (int c = 0; c < numCh; ++c) data[c][i] = B.f[(size_t) c].process (data[c][i]);
+                }
+            }
+        }
+
+        // gains appliqués (dB), pour l'affichage
+        std::array<float, 3> appliedDb() const { return { bands[0].applied, bands[1].applied, bands[2].applied }; }
+
+        // réponse (dB) à une fréquence donnée, pour l'affichage
+        float responseDb (float f) const
+        {
+            double m = 1.0;
+            for (auto& B : bands) m *= B.f[0].magnitude (sr, f);
+            return (float) (20.0 * std::log10 (std::max (m, 1.0e-6)));
+        }
+
+    private:
+        struct Band
+        {
+            Biquad f[2], det[2];
+            Envelope env, ref;
+            float freq = -1, gain = 0, applied = 0, level = 0, refLevel = 0;
+        };
+
+        void update()
+        {
+            for (int b = 0; b < 3; ++b)
+            {
+                auto& B = bands[(size_t) b];
+                float target = B.gain;
+                if (dynamic)
+                {
+                    // écart entre le niveau instantané de la bande et sa moyenne longue
+                    const float dev = gainToDb (B.level + 1.0e-6f) - gainToDb (B.refLevel + 1.0e-6f);
+                    const float k = B.gain < 0.0f ? juce::jlimit (0.0f, 1.0f, (dev + 1.0f) / 6.0f)
+                                                  : juce::jlimit (0.0f, 1.0f, (1.0f - dev) / 6.0f);
+                    target = B.gain * k;
+                }
+                B.applied += 0.25f * (target - B.applied);
+                for (auto& f : B.f)
+                {
+                    Biquad t;
+                    if (b == 2 && shelf) t.highShelf (sr, B.freq, 0.707, B.applied);
+                    else                 t.peak (sr, B.freq, b == 2 ? 0.8 : (b == 0 ? 1.0 : 1.4), B.applied);
+                    f.b0 = t.b0; f.b1 = t.b1; f.b2 = t.b2; f.a1 = t.a1; f.a2 = t.a2;
+                }
+            }
+        }
+
+        std::array<Band, 3> bands;
+        Envelope full;
+        double sr = 48000.0;
+        bool dynamic = true, shelf = true;
+        float fullLevel = 0.0f;
+        unsigned counter = 0;
+    };
+
+    //==========================================================================
+    // Air & Shine : plateau aigu doux + excitation harmonique très fine
+    class AirShine
+    {
+    public:
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate;
+            for (auto& c : ch) { c.shelf.reset(); c.hp.reset(); c.hp2.reset(); }
+            for (auto& c : ch) { c.hp.highpass (sr, 6000.0, 0.7); c.hp2.highpass (sr, 7000.0, 0.7); }
+            last = -1.0f;
+        }
+        void setParams (float amount01)
+        {
+            if (std::abs (amount01 - last) < 1.0e-4f) return;
+            last = amount01;
+            for (auto& c : ch) { Biquad t; t.highShelf (sr, 11000.0, 0.6, amount01 * 6.0); c.shelf.b0 = t.b0; c.shelf.b1 = t.b1; c.shelf.b2 = t.b2; c.shelf.a1 = t.a1; c.shelf.a2 = t.a2; }
+            exciter = amount01 * 0.35f;
+        }
+        void process (float* const* data, int numCh, int n) noexcept
+        {
+            numCh = std::min (numCh, 2);
+            for (int c = 0; c < numCh; ++c)
+            {
+                auto& s = ch[(size_t) c];
+                for (int i = 0; i < n; ++i)
+                {
+                    float x = s.shelf.process (data[c][i]);
+                    if (exciter > 0.0f)
+                    {
+                        const float h = s.hp.process (x);
+                        x += s.hp2.process (std::tanh (h * 3.0f) / 3.0f - h * 0.85f) * exciter;
+                    }
+                    data[c][i] = x;
+                }
+            }
+        }
+    private:
+        struct Chan { Biquad shelf, hp, hp2; };
+        std::array<Chan, 2> ch;
+        double sr = 48000.0;
+        float exciter = 0.0f, last = -1.0f;
+    };
+
+    //==========================================================================
+    // Limiteur final à anticipation avec détection des crêtes inter-échantillons
+    class TruePeakLimiter
+    {
+    public:
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate;
+            look = std::max (2, (int) std::round (sr * 0.0015));
+            win = look + 1;
+            for (auto& d : delay) d.assign ((size_t) look, 0.0f);
+            minRing.assign ((size_t) win, 1.0f);
+            boxRing.assign ((size_t) win, 1.0f);
+            for (auto& h : hist) h = { 0, 0, 0 };
+            reset();
+        }
+        void reset()
+        {
+            for (auto& d : delay) std::fill (d.begin(), d.end(), 0.0f);
+            std::fill (minRing.begin(), minRing.end(), 1.0f);
+            std::fill (boxRing.begin(), boxRing.end(), 1.0f);
+            boxSum = win; dPos = rPos = 0; rel = 1.0f; recount = 0;
+            for (auto& h : hist) h = { 0, 0, 0 };
+        }
+        int getLatency() const noexcept { return look; }
+
+        void setParams (float ceilingDb, float releaseMs, float driveDb)
+        {
+            ceil = dbToGain (ceilingDb) * 0.995f;   // petite marge pour les crêtes inter-échantillons
+            relCoef = timeCoef (sr, releaseMs);
+            drive = dbToGain (driveDb);
+        }
+
+        void process (float* const* data, int numCh, int n) noexcept
+        {
+            numCh = std::min (numCh, 2);
+            float minG = 1.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                float peak = 0.0f;
+                for (int c = 0; c < numCh; ++c)
+                {
+                    const float x = data[c][i] * drive;
+                    data[c][i] = x;
+                    peak = std::max (peak, interPeak (hist[(size_t) c], x));
+                }
+                const float target = peak > ceil ? ceil / peak : 1.0f;
+                minRing[(size_t) rPos] = target;
+                float mn = 1.0f;
+                for (float v : minRing) mn = std::min (mn, v);
+                boxSum += (double) mn - (double) boxRing[(size_t) rPos];
+                boxRing[(size_t) rPos] = mn;
+                if (++recount >= 8192) { recount = 0; boxSum = 0; for (float v : boxRing) boxSum += v; }
+                rPos = (rPos + 1) % win;
+                const float avg = (float) (boxSum / win);
+                rel = avg < rel ? avg : avg + (rel - avg) * relCoef;
+                minG = std::min (minG, rel);
+
+                for (int c = 0; c < numCh; ++c)
+                {
+                    auto& d = delay[(size_t) c];
+                    const float y = d[(size_t) dPos];
+                    d[(size_t) dPos] = data[c][i];
+                    data[c][i] = juce::jlimit (-ceil, ceil, y * rel);
+                }
+                dPos = (dPos + 1) % look;
+            }
+            grDb = -gainToDb (minG, -60.0f);
+        }
+
+        float grDb = 0.0f;
+
+    private:
+        // crête estimée entre les échantillons (interpolation Catmull-Rom, 4 points)
+        static float interPeak (std::array<float, 3>& h, float x) noexcept
+        {
+            const float p0 = h[0], p1 = h[1], p2 = h[2], p3 = x;
+            h[0] = p1; h[1] = p2; h[2] = p3;
+            float m = std::max (std::abs (p2), std::abs (p3));
+            for (float t : { 0.25f, 0.5f, 0.75f })
+            {
+                const float v = 0.5f * ((2.0f * p1) + (-p0 + p2) * t + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t * t
+                                        + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t * t * t);
+                m = std::max (m, std::abs (v));
+            }
+            return m;
+        }
+
+        double sr = 48000.0;
+        int look = 72, win = 73, dPos = 0, rPos = 0, recount = 0;
+        std::array<std::vector<float>, 2> delay;
+        std::array<std::array<float, 3>, 2> hist {};
+        std::vector<float> minRing, boxRing;
+        double boxSum = 0;
+        float rel = 1.0f, relCoef = 0.999f, ceil = 1.0f, drive = 1.0f;
+    };
+}
