@@ -1,0 +1,109 @@
+name: Compilation Mac
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-Mac
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Mac
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: juce-8.0.4-${{ runner.os }}
+
+      - name: Configuration
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DT2F_BUILD_TESTS=ON
+
+      - name: Compilation (Windows)
+        if: runner.os == 'Windows'
+        run: cmake --build build --config Release --parallel 4 --target T2FMasterMix_VST3 T2FMasterMix_Standalone T2FTests
+
+      - name: Compilation (Mac)
+        if: runner.os == 'macOS'
+        run: cmake --build build --config Release --parallel 4 --target T2FMasterMix_VST3 T2FMasterMix_AU T2FMasterMix_Standalone T2FTests
+
+      - name: Tests du son
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" == "Windows" ]; then
+            ./build/Tests/T2FTests_artefacts/Release/T2FTests.exe
+          else
+            ./build/Tests/T2FTests_artefacts/Release/T2FTests
+          fi
+
+      - name: Validation pluginval (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          ./pluginval/pluginval.exe --strictness-level 5 --validate-in-process --timeout-ms 600000 --output-dir pluginval-logs "build/T2FMasterMix_artefacts/Release/VST3/T2F Master Mix.vst3"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Validation pluginval (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --timeout-ms 600000 --output-dir pluginval-logs "build/T2FMasterMix_artefacts/Release/VST3/T2F Master Mix.vst3"
+
+      - name: Paquet Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Copy-Item -Recurse "build/T2FMasterMix_artefacts/Release/VST3/T2F Master Mix.vst3" package/
+          Copy-Item "build/T2FMasterMix_artefacts/Release/Standalone/T2F Master Mix.exe" package/
+          Copy-Item "INSTALLATION.txt" package/
+          Compress-Archive -Path package/* -DestinationPath T2F-Master-Mix-Windows.zip
+
+      - name: Paquet Mac
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p package
+          cp -R "build/T2FMasterMix_artefacts/Release/VST3/T2F Master Mix.vst3" package/
+          cp -R "build/T2FMasterMix_artefacts/Release/AU/T2F Master Mix.component" package/
+          cp -R "build/T2FMasterMix_artefacts/Release/Standalone/T2F Master Mix.app" package/
+          cp INSTALLATION.txt package/
+          # signature locale (gratuite) pour que macOS accepte de charger le plugin
+          for b in package/*.vst3 package/*.component package/*.app; do codesign --force --deep -s - "$b"; done
+          ditto -c -k --sequesterRsrc package T2F-Master-Mix-Mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: T2F-Master-Mix-Mac
+          path: T2F-Master-Mix-*.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pluginval-Mac
+          path: pluginval-logs
+          if-no-files-found: ignore
+
+
+      - name: Publication sur la page de téléchargement
+        shell: bash
+        run: |
+          gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "T2F Master Mix - dernière version" \
+              --notes "Télécharge le fichier de ton ordinateur (Windows ou Mac), puis suis INSTALLATION.txt à l'intérieur." || true
+          sleep 5
+          gh release upload latest T2F-Master-Mix-Mac.zip --repo "$GITHUB_REPOSITORY" --clobber

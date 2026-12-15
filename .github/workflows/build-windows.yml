@@ -1,4 +1,4 @@
-name: Compilation T2F Master Mix
+name: Compilation Windows
 
 on:
   push:
@@ -8,19 +8,16 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-Windows
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            os: windows-latest
-          - name: Mac
-            os: macos-15
-
+    name: Windows
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,7 +25,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: juce-8.0.4-${{ matrix.os }}
+          key: juce-8.0.4-${{ runner.os }}
 
       - name: Configuration
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DT2F_BUILD_TESTS=ON
@@ -90,31 +87,23 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: T2F-Master-Mix-${{ matrix.name }}
+          name: T2F-Master-Mix-Windows
           path: T2F-Master-Mix-*.zip
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pluginval-${{ matrix.name }}
+          name: pluginval-Windows
           path: pluginval-logs
           if-no-files-found: ignore
 
-  release:
-    name: Publication
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: T2F-Master-Mix-*
-          merge-multiple: true
-      - name: Mise à jour de la page de téléchargement
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publication sur la page de téléchargement
+        shell: bash
         run: |
-          gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-          gh release create latest T2F-Master-Mix-Windows.zip T2F-Master-Mix-Mac.zip \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "T2F Master Mix - dernière version" \
-            --notes "Télécharge le fichier de ton ordinateur (Windows ou Mac), puis suis INSTALLATION.txt à l'intérieur."
+          gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "T2F Master Mix - dernière version" \
+              --notes "Télécharge le fichier de ton ordinateur (Windows ou Mac), puis suis INSTALLATION.txt à l'intérieur." || true
+          sleep 5
+          gh release upload latest T2F-Master-Mix-Windows.zip --repo "$GITHUB_REPOSITORY" --clobber
