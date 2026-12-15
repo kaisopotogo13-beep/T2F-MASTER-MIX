@@ -150,7 +150,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         neonText (g, proc.isAssistRunning() ? juce::String::fromUTF8 ("ÉCOUTE…") : juce::String ("AI ASSIST"),
                   r.withTrimmedLeft (34), juce::Justification::centredLeft, juce::Colour (0xffffb357));
     };
-    assistBtn.onClick = [this] { proc.startAssist(); toast = juce::String::fromUTF8 ("AI Assist écoute ta voix pendant 6 secondes : lance la lecture."); toastUntil = juce::Time::currentTimeMillis() + 7000; };
+    assistBtn.onClick = [this] { proc.startAssist(); toast = juce::String::fromUTF8 ("AI Assist écoute ta voix pendant 6 secondes : lance la lecture."); toastUntil = proc.clock() + 7000; };
     assistBtn.setTooltip (juce::String::fromUTF8 ("Écoute ta voix 6 secondes puis règle tous les modules automatiquement"));
 
     presetBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
@@ -174,7 +174,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         if (on) neonBox (g, r, 6.0f, col::cyan, 0.7f);
         else { g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
         g.setColour (on ? col::cyan : juce::Colour (0xffc8cedb)); g.setFont (font (13.0f, W::semibold));
-        g.drawText (on ? t2f::scaleNames()[idx] : juce::String ("SCALE"), r.withTrimmedRight (12), juce::Justification::centred);
+        g.drawText (idx == 1 ? juce::String ("CHROM") : on ? t2f::scaleNames()[idx] : juce::String ("SCALE"), r.withTrimmedRight (12), juce::Justification::centred);
         juce::Path p; const float x = r.getRight() - 10, y = r.getCentreY();
         p.startNewSubPath (x - 3, y - 2); p.lineTo (x, y - 5); p.lineTo (x + 3, y - 2);
         p.startNewSubPath (x - 3, y + 2); p.lineTo (x, y + 5); p.lineTo (x + 3, y + 2);
@@ -404,7 +404,7 @@ void T2FMasterMixEditor::timerCallback()
     if (proc.assistMessage.isNotEmpty())
     {
         toast = proc.assistMessage; proc.assistMessage = {};
-        toastUntil = juce::Time::currentTimeMillis() + 9000;
+        toastUntil = proc.clock() + 9000;
     }
     assistBtn.repaint();
     presetBtn.repaint();
@@ -501,7 +501,7 @@ void T2FMasterMixEditor::Overlay::paint (juce::Graphics& g)
     g.drawText (mL > -70 ? juce::String (mL, 1) + " M" : juce::String ("-- M"), juce::Rectangle<float> (1627, 1066, 252, 16), juce::Justification::centredRight);
 
     // message (AI Assist, etc.)
-    if (ed.toast.isNotEmpty() && juce::Time::currentTimeMillis() < ed.toastUntil)
+    if (ed.toast.isNotEmpty() && ed.proc.clock() < ed.toastUntil)
     {
         auto r = juce::Rectangle<float> (600, 248, 728, 34);
         g.setColour (juce::Colour (0xe6161a22)); g.fillRoundedRectangle (r, 8.0f);

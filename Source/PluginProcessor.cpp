@@ -238,7 +238,8 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     {
         if (inLoud.shortTerm > -50.0f && preLoud.shortTerm > -70.0f)
         {
-            const float target = juce::jlimit (-15.0f, 15.0f, inLoud.shortTerm - (preLoud.shortTerm - autoGainDb));
+            // preLoud est mesuré avant le gain automatique
+            const float target = juce::jlimit (-15.0f, 15.0f, inLoud.shortTerm - preLoud.shortTerm);
             const float k = 1.0f - std::exp (-(float) n / (float) (sr * 1.5));
             autoGainDb += k * (target - autoGainDb);
         }
@@ -349,14 +350,14 @@ void T2FMasterMixProcessor::startAssist()
     if (assistRunning) return;
     assistMessage = {};
     inAnalyzer.startLearning();
-    assistStartMs = juce::Time::currentTimeMillis();
+    assistStartMs = clock();
     assistRunning = true;
 }
 
 float T2FMasterMixProcessor::assistProgress() const
 {
     if (! assistRunning) return 0.0f;
-    return juce::jlimit (0.0f, 1.0f, (float) (juce::Time::currentTimeMillis() - assistStartMs) / (float) assistDurationMs);
+    return juce::jlimit (0.0f, 1.0f, (float) (clock() - assistStartMs) / (float) assistDurationMs);
 }
 
 void T2FMasterMixProcessor::finishAssistIfReady()

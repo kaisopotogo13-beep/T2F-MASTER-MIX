@@ -91,6 +91,7 @@ public:
     float assistProgress() const;    // 0..1
     juce::String assistMessage;      // résumé affiché après l'analyse
     void finishAssistIfReady();      // appelé par l'interface (fil principal)
+    std::function<juce::int64()> clock = [] { return juce::Time::currentTimeMillis(); };   // horloge (remplaçable pour le rendu vidéo)
 
     // ---- pour l'interface
     Meters meters;
