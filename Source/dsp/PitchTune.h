@@ -42,6 +42,17 @@ namespace t2f::dsp
 
         int getLatency() const noexcept { return latency; }
 
+        // remise à zéro sans allocation
+        void reset() noexcept
+        {
+            for (auto& c : ch) { std::fill (c.in.begin(), c.in.end(), 0.0f); std::fill (c.acc.begin(), c.acc.end(), 0.0f); }
+            std::fill (wsum.begin(), wsum.end(), 0.0f);
+            std::fill (detBuf.begin(), detBuf.end(), 0.0f);
+            for (auto& b : aa) b.reset();
+            t = 0; detW = 0; detNew = 0; decCount = 0; curRead = 0; nextSynth = 0.0; anaMark = 0.0;
+            voiced = false; ratio = ratioTarget = 1.0f; period = sr * 0.006;
+        }
+
         // amount 0..1 (vitesse/force de correction), scaleIndex 0 = OFF, 1 = chromatique,
         // 2..13 majeures (C..B), 14..25 mineures ; formant en demi-tons
         void setParams (float amount01, int scaleIndex, float formantSemis, float f0Min, float f0Max)

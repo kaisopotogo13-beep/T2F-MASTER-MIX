@@ -1,0 +1,377 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using namespace t2f;
+
+//==============================================================================
+T2FMasterMixProcessor::T2FMasterMixProcessor()
+    : AudioProcessor (BusesProperties()
+                        .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, &undo, "T2FMasterMix", createParameterLayout())
+{
+    auto bind = [this] (P& p, const char* id) { p.v = apvts.getRawParameterValue (id); jassert (p.v != nullptr); };
+    bind (pBypass, pid::bypass); bind (pProfile, pid::voiceProfile); bind (pHeavy, pid::heavyCleanse);
+    bind (pHarm, pid::harmonicRec); bind (pLive, pid::liveMonitor);
+    bind (pDn, pid::dnAmount); bind (pDeess, pid::deessAmount); bind (pDeessF, pid::deessFreq);
+    bind (pDrv, pid::drvAmount); bind (pDrvDamp, pid::drvDamp); bind (pDeclickOn, pid::declickOn);
+    bind (pDeclick, pid::declickSens); bind (pPlosive, pid::plosiveSens);
+    bind (pResL, pid::resLow); bind (pResM, pid::resMid); bind (pResH, pid::resHigh); bind (pClarity, pid::clarity);
+    bind (pTune, pid::tuneAmount); bind (pScale, pid::tuneScale); bind (pFormant, pid::formant);
+    bind (pSatMode, pid::satMode); bind (pSatDrive, pid::satDrive);
+    bind (pRevMix, pid::reverbMix); bind (pSize, pid::spaceSize); bind (pDelay, pid::spaceDelay); bind (pWidth, pid::spaceWidth);
+    bind (pVoices, pid::dblVoices); bind (pSpread, pid::dblSpread); bind (pDetune, pid::dblDetune); bind (pAir, pid::air);
+    bind (pCompAmt, pid::compAmount); bind (pRatio, pid::compRatio); bind (pAtk, pid::compAttack); bind (pRel, pid::compRelease);
+    bind (pDeqDyn, pid::deqDynamic); bind (pDeqShelf, pid::deq3Shelf);
+    bind (pF1, pid::deq1Freq); bind (pG1, pid::deq1Gain); bind (pF2, pid::deq2Freq); bind (pG2, pid::deq2Gain);
+    bind (pF3, pid::deq3Freq); bind (pG3, pid::deq3Gain);
+    bind (pCeil, pid::limCeiling); bind (pLimRel, pid::limRelease); bind (pLimDrive, pid::limDrive);
+    bind (pOs, pid::oversampling); bind (pAutoGain, pid::autoGain);
+
+    loadPreset (0);
+    undo.clearUndoHistory();
+    abSlots[0] = apvts.copyState();
+    abSlots[1] = apvts.copyState();
+}
+
+bool T2FMasterMixProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto out = layouts.getMainOutputChannelSet();
+    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo()) return false;
+    return out == layouts.getMainInputChannelSet();
+}
+
+juce::AudioProcessorParameter* T2FMasterMixProcessor::getBypassParameter() const
+{
+    return apvts.getParameter (pid::bypass);
+}
+
+//==============================================================================
+int T2FMasterMixProcessor::computeLatency (bool live, int osIndex) const
+{
+    int l = dsp::DeClickPlosive::latency + limiter.getLatency();
+    if (! live) l += denoiser.getLatency() + spectralCleaner.getLatency() + pitch.getLatency();
+    // latence du sur-échantillonnage
+    juce::ignoreUnused (osIndex);
+    l += saturation.getLatency();
+    return l;
+}
+
+void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    sr = sampleRate;
+    maxBlock = std::max (1, samplesPerBlock);
+
+    declick.prepare (sr, maxBlock);
+    denoiser.prepare (sr, maxBlock);
+    spectralCleaner.prepare (sr);
+    deesser.prepare (sr);
+    clarity.prepare (sr);
+    pitch.prepare (sr);
+    saturation.prepare (sr, maxBlock);
+    doubler.prepare (sr);
+    comp.prepare (sr);
+    dynamicEq.prepare (sr);
+    air.prepare (sr);
+    space.prepare (sr, maxBlock);
+    limiter.prepare (sr);
+    inLoud.prepare (sr); preLoud.prepare (sr); outLoud.prepare (sr);
+    inAnalyzer.prepare (sr); outAnalyzer.prepare (sr);
+
+    liveActive = pLive.get() > 0.5f;
+    osActive = (int) pOs.get();
+    saturation.setOversampling (osActive);
+    fadeState = 0;
+
+    // le délai du chemin direct doit couvrir la plus grande latence possible
+    int maxLat = 0;
+    for (int os = 0; os < 4; ++os)
+    {
+        saturation.setOversampling (os);
+        maxLat = std::max (maxLat, computeLatency (false, os));
+    }
+    saturation.setOversampling (osActive);
+    for (auto& d : dryDelay) d.prepare (maxLat + maxBlock + 16);
+    dryBuf.setSize (2, maxBlock, false, true, true);
+
+    totalLatency = computeLatency (liveActive, osActive);
+    setLatencySamples (totalLatency);
+
+    bypassSm.reset (sr, 0.04); bypassSm.setCurrentAndTargetValue (pBypass.get() > 0.5f ? 1.0f : 0.0f);
+    autoGainSm.reset (sr, 0.05); autoGainSm.setCurrentAndTargetValue (1.0f);
+    autoGainDb = 0.0f;
+
+    readParameters();
+}
+
+void T2FMasterMixProcessor::readParameters()
+{
+    const auto prof = dsp::getProfile ((int) pProfile.get());
+
+    declick.setParams (pDeclickOn.get() > 0.5f, pDeclick.get() * 0.01f, pPlosive.get() * 0.01f, prof.plosiveFreq);
+    denoiser.setParams (pDn.get() * 0.01f, pHeavy.get() > 0.5f);
+    spectralCleaner.setParams (pDrv.get() * 0.01f * (pHeavy.get() > 0.5f ? 1.2f : 1.0f), pDrvDamp.get() * 0.01f,
+                               pResL.get() * 0.01f, pResM.get() * 0.01f, pResH.get() * 0.01f);
+    deesser.setParams (pDeess.get() * 0.01f, pDeessF.get());
+    clarity.setParams (pClarity.get() * 0.01f, prof, pHarm.get() > 0.5f, denoiser.reduction);
+    pitch.setParams (pTune.get() * 0.01f, (int) pScale.get(), pFormant.get(), prof.f0Min, prof.f0Max);
+    saturation.setParams ((int) pSatMode.get(), pSatDrive.get() * 0.01f);
+    doubler.setParams ((int) std::round (pVoices.get()), pSpread.get() * 0.01f, pDetune.get());
+    comp.setParams (pCompAmt.get() * 0.01f, pRatio.get(), pAtk.get(), pRel.get());
+    dynamicEq.setParams (pDeqDyn.get() > 0.5f, pDeqShelf.get() > 0.5f,
+                         { pF1.get(), pF2.get(), pF3.get() }, { pG1.get(), pG2.get(), pG3.get() });
+    air.setParams (pAir.get() * 0.01f);
+    space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
+    limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
+    bypassSm.setTargetValue (pBypass.get() > 0.5f ? 1.0f : 0.0f);
+}
+
+//==============================================================================
+void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    const int numIn = getTotalNumInputChannels();
+    for (int c = numIn; c < getTotalNumOutputChannels(); ++c) buffer.clear (c, 0, n);
+    const int nch = std::min (2, numIn);
+    if (nch == 0 || n == 0) return;
+
+    if (n > maxBlock)
+    {
+        // l'hôte envoie un bloc plus grand que prévu : traitement par morceaux
+        for (int off = 0; off < n; off += maxBlock)
+        {
+            const int len = std::min (maxBlock, n - off);
+            juce::AudioBuffer<float> sub (buffer.getArrayOfWritePointers(), nch, off, len);
+            juce::MidiBuffer m;
+            processBlock (sub, m);
+        }
+        return;
+    }
+
+    readParameters();
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto bpm = pos->getBpm()) space.setTempo (*bpm);
+
+    float* L = buffer.getWritePointer (0);
+    float* R = nch > 1 ? buffer.getWritePointer (1) : nullptr;
+    float* data[2] = { L, R };
+
+    // ---- changement de mode (Live Monitor / sur-échantillonnage) : fondu, bascule, fondu
+    float fadeFrom = 1.0f, fadeTo = 1.0f;
+    const bool wantLive = pLive.get() > 0.5f;
+    const int wantOs = (int) pOs.get();
+    if (fadeState == 1)
+    {
+        const bool liveChanged = wantLive != liveActive;
+        liveActive = wantLive; osActive = wantOs;
+        saturation.setOversampling (osActive);
+        if (liveChanged) { spectralCleaner.reset(); pitch.reset(); denoiser.softReset(); }
+        for (auto& d : dryDelay) d.reset();
+        totalLatency = computeLatency (liveActive, osActive);
+        setLatencySamples (totalLatency);
+        fadeFrom = 0.0f; fadeTo = 1.0f; fadeState = 0;
+    }
+    else if (wantLive != liveActive || wantOs != osActive)
+    {
+        fadeFrom = 1.0f; fadeTo = 0.0f; fadeState = 1;
+    }
+
+    // ---- entrée : mesures et chemin direct retardé
+    {
+        float pk[2] { 0, 0 };
+        for (int c = 0; c < nch; ++c)
+        {
+            auto& d = dryDelay[(size_t) c];
+            float* dst = dryBuf.getWritePointer (c);
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = data[c][i];
+                pk[c] = std::max (pk[c], std::abs (x));
+                d.push (x);
+                dst[i] = d.tap (totalLatency);
+            }
+        }
+        for (int c = 0; c < 2; ++c) meters.inPeak[c].store (std::max (meters.inPeak[c].load(), pk[nch > 1 ? c : 0]));
+        inLoud.process (L, R, n);
+        meters.inLufs.store (inLoud.shortTerm);
+        inAnalyzer.process (L, R, n, pitch.detectedHz);
+    }
+
+    // ---- CLEAN & RESTORE
+    declick.process (data, nch, n);
+    if (! liveActive)
+    {
+        denoiser.process (data, nch, n);
+        spectralCleaner.process (data, nch, n);
+    }
+    deesser.process (data, nch, n);
+    clarity.process (data, nch, n);
+
+    // ---- VOCAL FX & CHARACTER
+    if (! liveActive) pitch.process (data, nch, n);
+    saturation.process (buffer, nch, n);
+    doubler.process (data, nch, n);
+
+    // ---- MASTER DYNAMICS & POLISH
+    {
+        float pk = 0.0f;
+        for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) pk = std::max (pk, std::abs (data[c][i]));
+        meters.compInPeak.store (std::max (meters.compInPeak.load(), pk));
+    }
+    comp.process (data, nch, n);
+    {
+        float pk[2] { 0, 0 };
+        for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) pk[c] = std::max (pk[c], std::abs (data[c][i]));
+        for (int c = 0; c < 2; ++c) meters.compOutPeak[c].store (std::max (meters.compOutPeak[c].load(), pk[nch > 1 ? c : 0]));
+    }
+    dynamicEq.process (data, nch, n);
+    air.process (data, nch, n);
+    space.process (data, nch, n);
+
+    // ---- AUTO-GAIN : même loudness qu'en entrée (avant le limiteur)
+    preLoud.process (L, R, n);
+    if (pAutoGain.get() > 0.5f)
+    {
+        if (inLoud.shortTerm > -50.0f && preLoud.shortTerm > -70.0f)
+        {
+            const float target = juce::jlimit (-15.0f, 15.0f, inLoud.shortTerm - (preLoud.shortTerm - autoGainDb));
+            const float k = 1.0f - std::exp (-(float) n / (float) (sr * 1.5));
+            autoGainDb += k * (target - autoGainDb);
+        }
+    }
+    else autoGainDb += 0.1f * (0.0f - autoGainDb);
+    autoGainSm.setTargetValue (dsp::dbToGain (autoGainDb));
+    for (int i = 0; i < n; ++i)
+    {
+        const float g = autoGainSm.getNextValue();
+        for (int c = 0; c < nch; ++c) data[c][i] *= g;
+    }
+
+    limiter.process (data, nch, n);
+
+    // ---- sortie : bypass et fondus
+    {
+        float pk[2] { 0, 0 };
+        for (int i = 0; i < n; ++i)
+        {
+            const float b = bypassSm.getNextValue();
+            const float f = fadeFrom + (fadeTo - fadeFrom) * (float) i / (float) n;
+            for (int c = 0; c < nch; ++c)
+            {
+                const float y = f * (data[c][i] * (1.0f - b) + dryBuf.getSample (c, i) * b);
+                data[c][i] = y;
+                pk[c] = std::max (pk[c], std::abs (y));
+            }
+        }
+        for (int c = 0; c < 2; ++c) meters.outPeak[c].store (std::max (meters.outPeak[c].load(), pk[nch > 1 ? c : 0]));
+    }
+
+    // ---- mesures pour l'interface
+    outLoud.process (L, R, n);
+    outAnalyzer.process (L, R, n, 0.0f);
+    scope.push (L, R, n);
+    meters.outLufs.store (outLoud.shortTerm);
+    meters.outLufsM.store (outLoud.momentary);
+    meters.compGr.store (std::max (meters.compGr.load(), comp.grDb));
+    meters.limGr.store (std::max (meters.limGr.load(), limiter.grDb));
+    meters.deessDb.store (std::max (meters.deessDb.load(), deesser.reductionDb));
+    meters.plosive.store (std::max (meters.plosive.load(), declick.plosiveReduction));
+    meters.clicks.store (declick.clicksRepaired);
+    meters.denoiseRed.store (liveActive ? 0.0f : denoiser.reduction);
+    meters.vad.store (denoiser.vad);
+    meters.derevRed.store (liveActive ? 0.0f : spectralCleaner.derevReduction);
+    meters.resRed.store (liveActive ? 0.0f : spectralCleaner.resReduction);
+    meters.purity.store (outAnalyzer.purity());
+    meters.pitchHz.store (pitch.detectedHz);
+    meters.autoGainDb.store (autoGainDb);
+    const auto deq = dynamicEq.appliedDb();
+    for (int b = 0; b < 3; ++b) meters.deqApplied[(size_t) b].store (deq[(size_t) b]);
+}
+
+//==============================================================================
+void T2FMasterMixProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    auto state = apvts.copyState();
+    state.setProperty ("preset", currentPreset, nullptr);
+    state.setProperty ("ab", currentAB, nullptr);
+    abSlots[currentAB] = apvts.copyState();
+    juce::ValueTree ab ("ABSlots");
+    for (auto& s : abSlots) ab.appendChild (s.createCopy(), nullptr);
+    state.appendChild (ab, nullptr);
+    if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
+}
+
+void T2FMasterMixProcessor::setStateInformation (const void* data, int size)
+{
+    if (auto xml = getXmlFromBinary (data, size))
+    {
+        auto state = juce::ValueTree::fromXml (*xml);
+        if (! state.hasType (apvts.state.getType())) return;
+        currentPreset = (int) state.getProperty ("preset", 0);
+        currentAB = juce::jlimit (0, 1, (int) state.getProperty ("ab", 0));
+        auto ab = state.getChildWithName ("ABSlots");
+        if (ab.isValid())
+        {
+            for (int i = 0; i < 2 && i < ab.getNumChildren(); ++i) abSlots[i] = ab.getChild (i).createCopy();
+            state.removeChild (ab, nullptr);
+        }
+        apvts.replaceState (state);
+        undo.clearUndoHistory();
+    }
+}
+
+//==============================================================================
+void T2FMasterMixProcessor::selectAB (int slot)
+{
+    slot = juce::jlimit (0, 1, slot);
+    if (slot == currentAB) return;
+    abSlots[currentAB] = apvts.copyState();
+    currentAB = slot;
+    if (abSlots[slot].isValid())
+    {
+        auto s = abSlots[slot].createCopy();
+        apvts.replaceState (s);
+    }
+}
+
+//==============================================================================
+void T2FMasterMixProcessor::startAssist()
+{
+    if (assistRunning) return;
+    assistMessage = {};
+    inAnalyzer.startLearning();
+    assistStartMs = juce::Time::currentTimeMillis();
+    assistRunning = true;
+}
+
+float T2FMasterMixProcessor::assistProgress() const
+{
+    if (! assistRunning) return 0.0f;
+    return juce::jlimit (0.0f, 1.0f, (float) (juce::Time::currentTimeMillis() - assistStartMs) / (float) assistDurationMs);
+}
+
+void T2FMasterMixProcessor::finishAssistIfReady()
+{
+    if (! assistRunning || assistProgress() < 1.0f) return;
+    inAnalyzer.stopLearning();
+    assistRunning = false;
+    const auto r = inAnalyzer.getReport();
+    if (r.voicedSeconds < 1.0f)
+    {
+        assistMessage = juce::String::fromUTF8 ("Pas assez de voix entendue : lance la lecture et réessaie.");
+        return;
+    }
+    applyAssistReport (r);
+}
+
+juce::AudioProcessorEditor* T2FMasterMixProcessor::createEditor()
+{
+    return new T2FMasterMixEditor (*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new T2FMasterMixProcessor();
+}

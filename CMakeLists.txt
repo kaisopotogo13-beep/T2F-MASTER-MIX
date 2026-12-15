@@ -77,7 +77,8 @@ juce_add_plugin(T2FMasterMix
 
 file(GLOB_RECURSE T2F_SOURCES CONFIGURE_DEPENDS Source/*.cpp)
 target_sources(T2FMasterMix PRIVATE ${T2F_SOURCES})
-target_include_directories(T2FMasterMix PRIVATE Source ThirdParty/r8brain)
+target_include_directories(T2FMasterMix PRIVATE Source)
+target_include_directories(T2FMasterMix SYSTEM PRIVATE ThirdParty/r8brain)
 
 target_compile_definitions(T2FMasterMix PUBLIC
     JUCE_WEB_BROWSER=0

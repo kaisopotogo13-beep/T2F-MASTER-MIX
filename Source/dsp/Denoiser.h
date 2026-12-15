@@ -81,6 +81,19 @@ namespace t2f::dsp
 
         void reset() { resetState (prefill); }
 
+        // remise à zéro sans allocation (utilisable dans le fil audio)
+        void softReset() noexcept
+        {
+            for (auto& c : ch)
+            {
+                if (c.inRs)  c.inRs->clear();
+                if (c.outRs) c.outRs->clear();
+                c.fill = 0;
+                std::fill (c.fifo.begin(), c.fifo.end(), 0.0f);
+                c.r = 0; c.w = (size_t) prefill;
+            }
+        }
+
         int getLatency() const noexcept { return latency; }
 
         // amount 0..1, heavy = débruitage renforcé

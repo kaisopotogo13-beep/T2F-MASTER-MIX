@@ -101,8 +101,8 @@ namespace t2f::dsp
         double magnitude (double sr, double f) const
         {
             const double w = 2 * pi * f / sr;
-            const std::complex<double> z = std::polar (1.0, -w), z2 = z * z;
-            return std::abs ((b0 + b1 * z + b2 * z2) / (1.0 + a1 * z + a2 * z2));
+            const std::complex<double> zz = std::polar (1.0, -w), zz2 = zz * zz;
+            return std::abs ((b0 + b1 * zz + b2 * zz2) / (1.0 + a1 * zz + a2 * zz2));
         }
     };
 

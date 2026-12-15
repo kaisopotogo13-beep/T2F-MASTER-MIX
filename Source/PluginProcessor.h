@@ -1,0 +1,152 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "Params.h"
+#include "dsp/Common.h"
+#include "dsp/DeClickPlosive.h"
+#include "dsp/Denoiser.h"
+#include "dsp/SpectralCleaner.h"
+#include "dsp/Dynamics.h"
+#include "dsp/Effects.h"
+#include "dsp/PitchTune.h"
+#include "dsp/Analysis.h"
+
+// Tampon circulaire sans verrou : audio -> interface (spectre)
+struct ScopeFifo
+{
+    static constexpr int size = 8192;
+    float data[size] {};
+    std::atomic<int> writePos { 0 };
+    void push (const float* L, const float* R, int n) noexcept
+    {
+        int w = writePos.load (std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i) { data[w] = R != nullptr ? 0.5f * (L[i] + R[i]) : L[i]; w = (w + 1) & (size - 1); }
+        writePos.store (w, std::memory_order_release);
+    }
+    void read (float* out, int n) const noexcept
+    {
+        const int w = writePos.load (std::memory_order_acquire);
+        const int s = (w - n + size) & (size - 1);
+        for (int i = 0; i < n; ++i) out[i] = data[(s + i) & (size - 1)];
+    }
+};
+
+// Valeurs affichées par l'interface (écrites par l'audio, lues à 60 i/s)
+struct Meters
+{
+    std::atomic<float> inPeak[2] { {0.0f}, {0.0f} }, outPeak[2] { {0.0f}, {0.0f} };
+    std::atomic<float> compInPeak { 0.0f }, compOutPeak[2] { {0.0f}, {0.0f} };
+    std::atomic<float> inLufs { -100.0f }, outLufs { -100.0f }, outLufsM { -100.0f };
+    std::atomic<float> compGr { 0.0f }, limGr { 0.0f }, deessDb { 0.0f }, plosive { 0.0f };
+    std::atomic<float> denoiseRed { 0.0f }, derevRed { 0.0f }, resRed { 0.0f }, vad { 0.0f };
+    std::atomic<float> purity { 75.0f }, pitchHz { 0.0f }, autoGainDb { 0.0f };
+    std::atomic<int> clicks { 0 };
+    std::array<std::atomic<float>, 3> deqApplied { std::atomic<float> {0.0f}, std::atomic<float> {0.0f}, std::atomic<float> {0.0f} };
+};
+
+class T2FMasterMixProcessor : public juce::AudioProcessor
+{
+public:
+    T2FMasterMixProcessor();
+    ~T2FMasterMixProcessor() override = default;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override                       { return true; }
+    const juce::String getName() const override           { return JucePlugin_Name; }
+    bool acceptsMidi() const override                     { return false; }
+    bool producesMidi() const override                    { return false; }
+    bool isMidiEffect() const override                    { return false; }
+    double getTailLengthSeconds() const override          { return 5.0; }
+
+    int getNumPrograms() override;
+    int getCurrentProgram() override                      { return currentPreset; }
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+    juce::AudioProcessorParameter* getBypassParameter() const override;
+
+    juce::UndoManager undo { 30000, 60 };
+    juce::AudioProcessorValueTreeState apvts;
+
+    // ---- préréglages, A/B
+    static juce::StringArray presetNames();
+    void loadPreset (int index);
+    int currentPreset = 0;
+    void selectAB (int slot);        // 0 = A, 1 = B
+    int currentAB = 0;
+
+    // ---- AI ASSIST
+    void startAssist();
+    bool isAssistRunning() const     { return assistRunning.load(); }
+    float assistProgress() const;    // 0..1
+    juce::String assistMessage;      // résumé affiché après l'analyse
+    void finishAssistIfReady();      // appelé par l'interface (fil principal)
+
+    // ---- pour l'interface
+    Meters meters;
+    ScopeFifo scope;
+    const t2f::dsp::SpectralCleaner& spectral() const { return spectralCleaner; }
+    const t2f::dsp::DynamicEQ& dynEq() const { return dynamicEq; }
+    double getCurrentSampleRate() const { return sr; }
+    int getTotalLatency() const { return totalLatency; }
+
+private:
+    void readParameters();
+    int computeLatency (bool live, int osIndex) const;
+    void applyAssistReport (const t2f::dsp::VoiceAnalyzer::Report&);
+
+    struct P { std::atomic<float>* v = nullptr; float get() const { return v->load(); } };
+    P pBypass, pProfile, pHeavy, pHarm, pLive, pDn, pDeess, pDeessF, pDrv, pDrvDamp, pDeclickOn, pDeclick, pPlosive,
+      pResL, pResM, pResH, pClarity, pTune, pScale, pFormant, pSatMode, pSatDrive, pRevMix, pSize, pDelay, pWidth,
+      pVoices, pSpread, pDetune, pAir, pCompAmt, pRatio, pAtk, pRel, pDeqDyn, pDeqShelf, pF1, pG1, pF2, pG2, pF3, pG3,
+      pCeil, pLimRel, pLimDrive, pOs, pAutoGain;
+
+    double sr = 48000.0;
+    int maxBlock = 512, totalLatency = 0;
+
+    t2f::dsp::DeClickPlosive declick;
+    t2f::dsp::NeuralDenoiser denoiser;
+    t2f::dsp::SpectralCleaner spectralCleaner;
+    t2f::dsp::DeEsser deesser;
+    t2f::dsp::Clarity clarity;
+    t2f::dsp::PitchTune pitch;
+    t2f::dsp::Saturation saturation;
+    t2f::dsp::Doubler doubler;
+    t2f::dsp::OptoCompressor comp;
+    t2f::dsp::DynamicEQ dynamicEq;
+    t2f::dsp::AirShine air;
+    t2f::dsp::VocalSpace space;
+    t2f::dsp::TruePeakLimiter limiter;
+    t2f::dsp::LoudnessMeter inLoud, preLoud, outLoud;
+    t2f::dsp::VoiceAnalyzer inAnalyzer, outAnalyzer;
+
+    // chemin direct retardé (bypass), même latence que le traitement
+    std::array<t2f::dsp::DelayLine, 2> dryDelay;
+    juce::AudioBuffer<float> dryBuf;
+
+    // changements qui modifient la latence : fondu, bascule, fondu
+    bool liveActive = false;
+    int osActive = 2;
+    int fadeState = 0;          // 0 = normal, 1 = fondu de sortie en cours
+    juce::SmoothedValue<float> bypassSm, autoGainSm;
+    float autoGainDb = 0.0f;
+
+    // AI ASSIST
+    std::atomic<bool> assistRunning { false };
+    juce::int64 assistStartMs = 0;
+    static constexpr int assistDurationMs = 6000;
+
+    // A/B
+    juce::ValueTree abSlots[2];
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (T2FMasterMixProcessor)
+};
