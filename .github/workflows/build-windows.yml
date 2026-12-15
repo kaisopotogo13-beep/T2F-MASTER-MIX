@@ -65,6 +65,15 @@ jobs:
           unzip -q pluginval.zip
           ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --timeout-ms 600000 --output-dir pluginval-logs "build/T2FMasterMix_artefacts/Release/VST3/T2F Master Mix.vst3"
 
+      - name: Installateur Windows (setup.exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc Installer/T2F-Master-Mix.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Paquet Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -90,7 +99,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: T2F-Master-Mix-Windows
-          path: T2F-Master-Mix-*.zip
+          path: |
+            T2F-Master-Mix-*.zip
+            T2F-Master-Mix-Installer-*.exe
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -108,4 +119,4 @@ jobs:
               --title "T2F Master Mix - dernière version" \
               --notes "Télécharge le fichier de ton ordinateur (Windows ou Mac), puis suis INSTALLATION.txt à l'intérieur." || true
           sleep 5
-          gh release upload latest T2F-Master-Mix-Windows.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload latest T2F-Master-Mix-Windows.zip T2F-Master-Mix-Installer-Windows.exe --repo "$GITHUB_REPOSITORY" --clobber

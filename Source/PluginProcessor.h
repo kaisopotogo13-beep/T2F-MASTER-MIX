@@ -79,6 +79,7 @@ public:
 
     // ---- préréglages, A/B
     static juce::StringArray presetNames();
+    static juce::String presetCategory (int index);
     void loadPreset (int index);
     int currentPreset = 0;
     void selectAB (int slot);        // 0 = A, 1 = B

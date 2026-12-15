@@ -419,7 +419,20 @@ void T2FMasterMixEditor::showPresetMenu()
 {
     juce::PopupMenu m;
     m.addSectionHeader ("PRESETS");
-    for (int i = 0; i < proc.getNumPrograms(); ++i) m.addItem (i + 1, proc.getProgramName (i), true, i == proc.currentPreset);
+    juce::StringArray cats;
+    for (int i = 0; i < proc.getNumPrograms(); ++i) cats.addIfNotAlreadyThere (T2FMasterMixProcessor::presetCategory (i));
+    for (auto& c : cats)
+    {
+        juce::PopupMenu sub;
+        bool has = false;
+        for (int i = 0; i < proc.getNumPrograms(); ++i)
+            if (T2FMasterMixProcessor::presetCategory (i) == c)
+            {
+                sub.addItem (i + 1, proc.getProgramName (i), true, i == proc.currentPreset);
+                has |= i == proc.currentPreset;
+            }
+        m.addSubMenu (c, sub, true, nullptr, has);
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetBtn).withMinimumWidth (presetBtn.getWidth()),
                      [this] (int r) { if (r > 0) proc.loadPreset (r - 1); });
 }
