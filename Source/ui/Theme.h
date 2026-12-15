@@ -47,7 +47,7 @@ namespace t2f::ui
 
     struct FontsHolder
     {
-        FontsHolder() { Fonts::instance = fonts.get(); }
+        FontsHolder() { Fonts::instance = &fonts.get(); }
         juce::SharedResourcePointer<Fonts> fonts;
     };
 
