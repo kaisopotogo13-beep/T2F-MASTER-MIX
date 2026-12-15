@@ -1,7 +1,82 @@
 #pragma once
+
+#include <juce_opengl/juce_opengl.h>
 #include "PluginProcessor.h"
-class T2FMasterMixEditor : public juce::GenericAudioProcessorEditor
+#include "ui/Displays.h"
+
+class T2FMasterMixEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
-    explicit T2FMasterMixEditor (T2FMasterMixProcessor& p) : juce::GenericAudioProcessorEditor (p) {}
+    explicit T2FMasterMixEditor (T2FMasterMixProcessor&);
+    ~T2FMasterMixEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+    static constexpr int baseW = 1928, baseH = 1172;
+    void refreshDisplays() { timerCallback(); }   // utilisé par les tests
+
+private:
+    void timerCallback() override;
+    void showPresetMenu();
+    void showSettingsMenu();
+    void setUiScale (float s);
+
+    T2FMasterMixProcessor& proc;
+    t2f::ui::LookAndFeel lnf;
+    juce::OpenGLContext gl;
+    juce::TooltipWindow tooltips { this, 600 };
+
+    // fond fixe (panneaux, titres, étiquettes) dessiné une fois puis mis en cache
+    struct Background : public juce::Component
+    {
+        explicit Background (T2FMasterMixEditor& e) : ed (e) { setInterceptsMouseClicks (false, false); setBufferedToImage (true); }
+        void paint (juce::Graphics&) override;
+        T2FMasterMixEditor& ed;
+    };
+
+    // texte dynamique (CPU, valeurs, messages)
+    struct Overlay : public juce::Component
+    {
+        explicit Overlay (T2FMasterMixEditor& e) : ed (e) { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics&) override;
+        T2FMasterMixEditor& ed;
+    };
+
+    struct KnobSpec { juce::String id; float x, y, s; juce::String label; int kind; float ly; float fs; bool bipolar; };
+
+    juce::Component root;
+    Background background { *this };
+    Overlay overlay { *this };
+
+    juce::OwnedArray<t2f::ui::ImageKnob> knobs;
+    std::vector<KnobSpec> knobSpecs;
+
+    t2f::ui::NoiseGraph noiseGraph;
+    t2f::ui::DeEssGraph deessGraph;
+    t2f::ui::ResonanceGraph resGraph;
+    t2f::ui::DynEqGraph dynEqGraph;
+    t2f::ui::Spectrum3D spectrum3D;
+    t2f::ui::PurityRing purity;
+    t2f::ui::XYPad xyPad;
+    t2f::ui::TubesControl tubes;
+    t2f::ui::ImageToggle declickToggle;
+    t2f::ui::ChoiceGroup profileGroup, satGroup;
+    t2f::ui::NeonCheck heavyCheck, harmonicCheck, liveCheck, autoGainCheck;
+    t2f::ui::NeonSlider voicesSlider, spreadSlider, compAmountSlider, ceilingSlider, loudnessSlider;
+    t2f::ui::SegmentBar inMeter, outMeter, lufsShort, lufsMomentary;
+    t2f::ui::VMeter gainL, gainR;
+    t2f::ui::HLevelBar compBar;
+
+    t2f::ui::HeaderButton prevBtn { "prev" }, nextBtn { "next" }, aBtn { "A" }, bBtn { "B" }, undoBtn { "undo" }, redoBtn { "redo" },
+                          bypassBtn { "BYPASS" }, assistBtn { "AI ASSIST" }, presetBtn { "preset" }, scaleBtn { "scale" },
+                          voicesBtn { "voices" }, dynBtn { "dyn" }, shelfBtn { "shelf" }, settingsBtn { "settings" }, osBtn { "os" };
+    std::unique_ptr<juce::ButtonParameterAttachment> bypassAttach, dynAttach, shelfAttach;
+
+    float uiScale = 0.65f;
+    juce::String toast;
+    juce::int64 toastUntil = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (T2FMasterMixEditor)
 };

@@ -75,9 +75,12 @@ namespace
     }
 }
 
-int main()
+int snapshotMain (const char* path, float scale);
+
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (argc > 2 && juce::String (argv[1]) == "--snapshot") return snapshotMain (argv[2], argc > 3 ? (float) std::atof (argv[3]) : 1.0f);
 
     for (double sr : { 44100.0, 48000.0, 96000.0 })
     {

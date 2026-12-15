@@ -149,6 +149,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         return;
     }
 
+    const auto cpuStart = juce::Time::getHighResolutionTicks();
     readParameters();
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
@@ -195,6 +196,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         }
         for (int c = 0; c < 2; ++c) meters.inPeak[c].store (std::max (meters.inPeak[c].load(), pk[nch > 1 ? c : 0]));
         inLoud.process (L, R, n);
+        inScope.push (L, R, n);
         meters.inLufs.store (inLoud.shortTerm);
         inAnalyzer.process (L, R, n, pitch.detectedHz);
     }
@@ -288,6 +290,11 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     meters.autoGainDb.store (autoGainDb);
     const auto deq = dynamicEq.appliedDb();
     for (int b = 0; b < 3; ++b) meters.deqApplied[(size_t) b].store (deq[(size_t) b]);
+
+    // charge processeur : temps de calcul / durée du bloc
+    const double used = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - cpuStart);
+    const float load = (float) (used / (n / sr));
+    cpuLoad.store (0.9f * cpuLoad.load() + 0.1f * load);
 }
 
 //==============================================================================

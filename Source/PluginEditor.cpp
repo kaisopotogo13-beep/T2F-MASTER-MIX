@@ -1,0 +1,499 @@
+#include "PluginEditor.h"
+
+using namespace t2f::ui;
+
+namespace
+{
+    enum KnobKind { big = 0, small = 1, goldK = 2 };
+
+    juce::Image knobImage (int kind)
+    {
+        if (kind == goldK) return image (BinaryData::knob_gold_png, BinaryData::knob_gold_pngSize);
+        if (kind == small) return image (BinaryData::knob_small_png, BinaryData::knob_small_pngSize);
+        return image (BinaryData::knob_silver_png, BinaryData::knob_silver_pngSize);
+    }
+
+    juce::Image sliderThumb() { return image (BinaryData::slider_png, BinaryData::slider_pngSize); }
+}
+
+//==============================================================================
+T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
+    : AudioProcessorEditor (&pr), proc (pr),
+      noiseGraph (pr), deessGraph (pr), resGraph (pr), dynEqGraph (pr), spectrum3D (pr),
+      xyPad (pr.apvts), tubes (pr.apvts, image (BinaryData::tubes_png, BinaryData::tubes_pngSize)),
+      declickToggle (pr.apvts, pid::declickOn, image (BinaryData::toggle_on_png, BinaryData::toggle_on_pngSize),
+                     image (BinaryData::toggle_off_png, BinaryData::toggle_off_pngSize)),
+      profileGroup (pr.apvts, pid::voiceProfile, ChoiceGroup::Style::pills, 2),
+      satGroup (pr.apvts, pid::satMode, ChoiceGroup::Style::radios, 1),
+      heavyCheck (pr.apvts, pid::heavyCleanse, "HEAVY CLEANSE"),
+      harmonicCheck (pr.apvts, pid::harmonicRec, "HARMONIC RECOVERY"),
+      liveCheck (pr.apvts, pid::liveMonitor, "LIVE MONITOR", NeonCheck::Style::monitor),
+      autoGainCheck (pr.apvts, pid::autoGain, "AUTO-GAIN", NeonCheck::Style::radio),
+      voicesSlider (pr.apvts, pid::dblVoices, sliderThumb()),
+      spreadSlider (pr.apvts, pid::dblSpread, sliderThumb()),
+      compAmountSlider (pr.apvts, pid::compAmount, sliderThumb()),
+      ceilingSlider (pr.apvts, pid::limCeiling, sliderThumb()),
+      loudnessSlider (pr.apvts, pid::limDrive, sliderThumb())
+{
+    setLookAndFeel (&lnf);
+    juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
+
+    addAndMakeVisible (root);
+    root.addAndMakeVisible (background);
+
+    // ---- potards (positions de la maquette : centre x, y et diamètre)
+    knobSpecs = {
+        { pid::dnAmount,    113, 360,  96, "ACTIVE REDUCTION", big,   20, 14, false },
+        { pid::drvAmount,   113, 578,  90, "ROOM ECHO",        big,   20, 14, false },
+        { pid::drvDamp,     217, 586,  46, "DAMPENING",        small, 14, 14, false },
+        { pid::declickSens, 395, 578,  46, "SENS.",            small, 14, 14, false },
+        { pid::plosiveSens, 467, 578,  46, "SENS.",            small, 14, 14, false },
+        { pid::clarity,     396, 752, 118, "CLARITY",          big,   24, 19, false },
+        { pid::tuneAmount, 1489, 360,  90, "AUTO-PITCH",       big,   16, 14, false },
+        { pid::formant,    1597, 334,  48, "",                 small, 14, 14, true  },
+        { pid::reverbMix,  1482, 584,  50, "LUSH REVERB",      small, 16, 14, false },
+        { pid::spaceWidth, 1827, 584,  50, "SPACE WIDTH",      small, 16, 14, false },
+        { pid::dblDetune,  1648, 810,  46, "DETUNE",           small, 14, 14, false },
+        { pid::air,        1805, 790,  80, "HIGH",             goldK, 18, 14, false },
+        { pid::compRatio,   255, 1084, 46, "RATIO",            small, 10, 14, false },
+        { pid::compAttack,  357, 1084, 46, "ATTACK",           small, 10, 14, false },
+        { pid::compRelease, 460, 1084, 46, "RELEASE",          small, 10, 14, false },
+        { pid::limRelease, 1563, 1024, 48, "RELEASE",          small, 10, 14, false },
+    };
+    for (auto& k : knobSpecs)
+    {
+        auto* kn = knobs.add (new ImageKnob (pr.apvts, k.id, knobImage (k.kind), k.kind == goldK ? ImageKnob::Ring::gold : ImageKnob::Ring::neon, k.bipolar));
+        kn->onGestureStart = [this] { proc.undo.beginNewTransaction(); };
+        root.addAndMakeVisible (kn);
+    }
+
+    for (juce::Component* c : std::initializer_list<juce::Component*> {
+            &noiseGraph, &deessGraph, &resGraph, &dynEqGraph, &spectrum3D, &purity, &xyPad, &tubes, &declickToggle,
+            &profileGroup, &satGroup, &heavyCheck, &harmonicCheck, &liveCheck, &autoGainCheck,
+            &voicesSlider, &spreadSlider, &compAmountSlider, &ceilingSlider, &loudnessSlider,
+            &inMeter, &outMeter, &lufsShort, &lufsMomentary, &gainL, &gainR, &compBar,
+            &prevBtn, &nextBtn, &aBtn, &bBtn, &undoBtn, &redoBtn, &bypassBtn, &assistBtn, &presetBtn, &scaleBtn,
+            &voicesBtn, &dynBtn, &shelfBtn, &settingsBtn, &osBtn })
+        root.addAndMakeVisible (c);
+    root.addAndMakeVisible (overlay);
+
+    for (auto* s : { &voicesSlider, &spreadSlider, &compAmountSlider, &ceilingSlider, &loudnessSlider })
+        s->onGestureStart = [this] { proc.undo.beginNewTransaction(); };
+
+    satGroup.labels = { "Tube", "Tape", "Warmth" };
+    satGroup.rowGap = 20.0f;
+    heavyCheck.setTooltip (juce::String::fromUTF8 ("Débruitage et de-reverb renforcés pour les prises très bruitées"));
+    harmonicCheck.setTooltip (juce::String::fromUTF8 ("Recrée les harmoniques aiguës perdues pendant le nettoyage"));
+    liveCheck.setTooltip (juce::String::fromUTF8 ("Mode enregistrement : latence très faible (débruitage, de-reverb et auto-tune désactivés)"));
+    autoGainCheck.setTooltip (juce::String::fromUTF8 ("Garde le même volume perçu qu'à l'entrée, quels que soient les réglages"));
+    tubes.setTooltip (juce::String::fromUTF8 ("Glisse vers le haut sur les lampes pour plus de saturation"));
+
+    // ---- en-tête
+    auto arrow = [] (bool right) { return [right] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        juce::Path p; const auto c = r.getCentre();
+        if (right) { p.startNewSubPath (c.x - 3, c.y - 6); p.lineTo (c.x + 3, c.y); p.lineTo (c.x - 3, c.y + 6); }
+        else       { p.startNewSubPath (c.x + 3, c.y - 6); p.lineTo (c.x - 3, c.y); p.lineTo (c.x + 3, c.y + 6); }
+        g.setColour (juce::Colour (0xffc8cedb)); g.strokePath (p, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }; };
+    prevBtn.drawContent = arrow (false); nextBtn.drawContent = arrow (true);
+    prevBtn.onClick = [this] { proc.loadPreset ((proc.currentPreset - 1 + proc.getNumPrograms()) % proc.getNumPrograms()); };
+    nextBtn.onClick = [this] { proc.loadPreset ((proc.currentPreset + 1) % proc.getNumPrograms()); };
+    prevBtn.setTooltip (juce::String::fromUTF8 ("Preset précédent")); nextBtn.setTooltip ("Preset suivant");
+
+    aBtn.onClick = [this] { proc.selectAB (0); };
+    bBtn.onClick = [this] { proc.selectAB (1); };
+    aBtn.setTooltip (juce::String::fromUTF8 ("Réglage A (compare deux réglages)"));
+    bBtn.setTooltip (juce::String::fromUTF8 ("Réglage B (compare deux réglages)"));
+
+    auto undoIcon = [] (bool redo) { return [redo] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const auto c = r.getCentre();
+        juce::Path p;
+        const float s = redo ? 1.0f : -1.0f;
+        p.startNewSubPath (c.x + 7 * s, c.y + 5); p.lineTo (c.x - 2 * s, c.y + 5);
+        p.cubicTo (c.x - 8 * s, c.y + 5, c.x - 8 * s, c.y - 5, c.x - 2 * s, c.y - 5); p.lineTo (c.x + 6 * s, c.y - 5);
+        p.startNewSubPath (c.x + 3 * s, c.y - 9); p.lineTo (c.x + 7 * s, c.y - 5); p.lineTo (c.x + 3 * s, c.y - 1);
+        g.setColour (juce::Colour (0xffc8cedb)); g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }; };
+    undoBtn.drawContent = undoIcon (false); redoBtn.drawContent = undoIcon (true);
+    undoBtn.onClick = [this] { proc.undo.undo(); };
+    redoBtn.onClick = [this] { proc.undo.redo(); };
+    undoBtn.setTooltip ("Annuler"); redoBtn.setTooltip (juce::String::fromUTF8 ("Rétablir"));
+
+    bypassBtn.setClickingTogglesState (true);
+    bypassBtn.accent = col::cyan;
+    bypassAttach = std::make_unique<juce::ButtonParameterAttachment> (*pr.apvts.getParameter (pid::bypass), bypassBtn, &pr.undo);
+    bypassBtn.setTooltip (juce::String::fromUTF8 ("Écoute le son d'origine (même latence, sans décalage)"));
+
+    assistBtn.accent = col::orange;
+    assistBtn.lit = true;
+    assistBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        if (proc.isAssistRunning())
+        {
+            auto fill = r.reduced (2).withWidth ((r.getWidth() - 4) * proc.assistProgress());
+            g.setColour (col::orange.withAlpha (0.25f)); g.fillRoundedRectangle (fill, 5.0f);
+        }
+        const auto c = juce::Point<float> (r.getX() + 22, r.getCentreY());
+        juce::Path chip;
+        chip.addRoundedRectangle (c.x - 5, c.y - 5, 10, 10, 2.0f);
+        for (int i = -1; i <= 1; i += 2)
+        {
+            chip.startNewSubPath (c.x - 2.5f * i, c.y - 8); chip.lineTo (c.x - 2.5f * i, c.y - 5);
+            chip.startNewSubPath (c.x - 2.5f * i, c.y + 5); chip.lineTo (c.x - 2.5f * i, c.y + 8);
+            chip.startNewSubPath (c.x - 8, c.y - 2.5f * i); chip.lineTo (c.x - 5, c.y - 2.5f * i);
+            chip.startNewSubPath (c.x + 5, c.y - 2.5f * i); chip.lineTo (c.x + 8, c.y - 2.5f * i);
+        }
+        neonStroke (g, chip, col::orange, 1.3f, 0.8f);
+        g.setFont (font (15.0f, W::semibold));
+        neonText (g, proc.isAssistRunning() ? juce::String::fromUTF8 ("ÉCOUTE…") : juce::String ("AI ASSIST"),
+                  r.withTrimmedLeft (34), juce::Justification::centredLeft, juce::Colour (0xffffb357));
+    };
+    assistBtn.onClick = [this] { proc.startAssist(); toast = juce::String::fromUTF8 ("AI Assist écoute ta voix pendant 6 secondes : lance la lecture."); toastUntil = juce::Time::currentTimeMillis() + 7000; };
+    assistBtn.setTooltip (juce::String::fromUTF8 ("Écoute ta voix 6 secondes puis règle tous les modules automatiquement"));
+
+    presetBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawRoundedRectangle (r, 7.0f, 1.0f);
+        g.setColour (col::text); g.setFont (font (19.0f, W::medium));
+        g.drawText ("[" + proc.getProgramName (proc.currentPreset) + "]", r.reduced (14, 0), juce::Justification::centredLeft);
+        juce::Path p; const float x = r.getRight() - 20, y = r.getCentreY();
+        p.startNewSubPath (x - 3, y - 6); p.lineTo (x + 3, y); p.lineTo (x - 3, y + 6);
+        g.setColour (juce::Colour (0xffc8cedb)); g.strokePath (p, juce::PathStrokeType (1.6f));
+    };
+    presetBtn.onClick = [this] { showPresetMenu(); };
+    presetBtn.setTooltip ("Choisir un preset");
+
+    scaleBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (r, 6.0f);
+        const int idx = (int) proc.apvts.getRawParameterValue (pid::tuneScale)->load();
+        const bool on = idx > 0;
+        if (on) neonBox (g, r, 6.0f, col::cyan, 0.7f);
+        else { g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
+        g.setColour (on ? col::cyan : juce::Colour (0xffc8cedb)); g.setFont (font (13.0f, W::semibold));
+        g.drawText (on ? t2f::scaleNames()[idx] : juce::String ("SCALE"), r.withTrimmedRight (12), juce::Justification::centred);
+        juce::Path p; const float x = r.getRight() - 10, y = r.getCentreY();
+        p.startNewSubPath (x - 3, y - 2); p.lineTo (x, y - 5); p.lineTo (x + 3, y - 2);
+        p.startNewSubPath (x - 3, y + 2); p.lineTo (x, y + 5); p.lineTo (x + 3, y + 2);
+        g.strokePath (p, juce::PathStrokeType (1.2f));
+    };
+    scaleBtn.onClick = [this]
+    {
+        juce::PopupMenu m;
+        const auto names = t2f::scaleNames();
+        const int cur = (int) proc.apvts.getRawParameterValue (pid::tuneScale)->load();
+        m.addSectionHeader ("AUTO-PITCH");
+        m.addItem (1, juce::String::fromUTF8 ("OFF (pas de correction)"), true, cur == 0);
+        m.addItem (2, juce::String::fromUTF8 ("CHROMATIQUE (toutes les notes)"), true, cur == 1);
+        juce::PopupMenu maj, min;
+        for (int i = 2; i < 14; ++i) maj.addItem (i + 1, names[i], true, cur == i);
+        for (int i = 14; i < 26; ++i) min.addItem (i + 1, names[i], true, cur == i);
+        m.addSubMenu ("Gammes majeures", maj); m.addSubMenu ("Gammes mineures", min);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scaleBtn), [this] (int r)
+        {
+            if (r <= 0) return;
+            proc.undo.beginNewTransaction();
+            auto* prm = proc.apvts.getParameter (pid::tuneScale);
+            prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) (r - 1))); prm->endChangeGesture();
+            scaleBtn.repaint();
+        });
+    };
+    scaleBtn.setTooltip (juce::String::fromUTF8 ("Gamme de l'auto-tune (OFF = désactivé)"));
+
+    voicesBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (r, 6.0f);
+        const int v = juce::roundToInt (proc.apvts.getRawParameterValue (pid::dblVoices)->load());
+        if (v > 0) neonBox (g, r, 6.0f, col::cyan, 0.7f);
+        else { g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
+        g.setColour (v > 0 ? col::cyan : juce::Colour (0xffc8cedb)); g.setFont (font (14.0f, W::medium));
+        g.drawText (v == 0 ? juce::String ("VOICES") : juce::String (v) + (v > 1 ? " VOICES" : " VOICE"), r, juce::Justification::centred);
+    };
+    voicesBtn.onClick = [this]
+    {
+        auto* prm = proc.apvts.getParameter (pid::dblVoices);
+        const int v = (juce::roundToInt (prm->convertFrom0to1 (prm->getValue())) + 1) % 5;
+        proc.undo.beginNewTransaction();
+        prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) v)); prm->endChangeGesture();
+    };
+    voicesBtn.setTooltip (juce::String::fromUTF8 ("Nombre de voix du doubler (clic pour changer)"));
+
+    auto waveIcon = [] (bool shelf) { return [shelf] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const auto c = r.getCentre(); juce::Path p;
+        if (! shelf) { p.startNewSubPath (c.x - 11, c.y); p.cubicTo (c.x - 7, c.y - 8, c.x - 3, c.y - 8, c.x, c.y); p.cubicTo (c.x + 3, c.y + 8, c.x + 7, c.y + 8, c.x + 11, c.y); }
+        else { p.startNewSubPath (c.x - 11, c.y + 5); p.cubicTo (c.x - 4, c.y + 5, c.x - 2, c.y - 5, c.x + 3, c.y - 5); p.lineTo (c.x + 11, c.y - 5); }
+        g.setColour (juce::Colour (0xffc8cedb)); g.strokePath (p, juce::PathStrokeType (1.6f));
+    }; };
+    dynBtn.drawContent = waveIcon (false); shelfBtn.drawContent = waveIcon (true);
+    dynBtn.setClickingTogglesState (true); shelfBtn.setClickingTogglesState (true);
+    dynAttach = std::make_unique<juce::ButtonParameterAttachment> (*pr.apvts.getParameter (pid::deqDynamic), dynBtn, &pr.undo);
+    shelfAttach = std::make_unique<juce::ButtonParameterAttachment> (*pr.apvts.getParameter (pid::deq3Shelf), shelfBtn, &pr.undo);
+    dynBtn.setTooltip (juce::String::fromUTF8 ("Mode dynamique : l'EQ n'agit que quand c'est nécessaire"));
+    shelfBtn.setTooltip (juce::String::fromUTF8 ("Bande d'air en plateau (sinon en cloche)"));
+
+    settingsBtn.drawContent = [] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const auto c = r.getCentre(); juce::Path p;
+        for (int i = 0; i < 8; ++i)
+        {
+            const float a = juce::MathConstants<float>::twoPi * i / 8.0f;
+            p.addRectangle (-2.6f, -13.0f, 5.2f, 6.0f); p.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::twoPi / 8.0f));
+            juce::ignoreUnused (a);
+        }
+        p.addEllipse (-9.0f, -9.0f, 18.0f, 18.0f);
+        p.setUsingNonZeroWinding (true);
+        p.applyTransform (juce::AffineTransform::translation (c.x, c.y));
+        g.setColour (col::label); g.fillPath (p);
+        g.setColour (juce::Colour (0xff22262e)); g.fillEllipse (c.x - 4, c.y - 4, 8, 8);
+    };
+    settingsBtn.onClick = [this] { showSettingsMenu(); };
+    settingsBtn.setTooltip (juce::String::fromUTF8 ("Réglages : qualité, taille de l'interface"));
+
+    osBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const int os = (int) proc.apvts.getRawParameterValue (pid::oversampling)->load();
+        g.setFont (font (17.0f, W::medium)); g.setColour (juce::Colour (0xffc8cedb));
+        g.drawText (juce::String::fromUTF8 ("⇄  OVERSAMPLING:"), r, juce::Justification::centredLeft);
+        g.setFont (font (17.0f, W::bold));
+        neonText (g, t2f::osChoices[os], r.withTrimmedLeft (162), juce::Justification::centredLeft, col::cyan);
+    };
+    osBtn.onClick = [this]
+    {
+        auto* prm = proc.apvts.getParameter (pid::oversampling);
+        const int os = (juce::roundToInt (prm->convertFrom0to1 (prm->getValue())) + 1) % 4;
+        prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) os)); prm->endChangeGesture();
+    };
+    osBtn.setTooltip (juce::String::fromUTF8 ("Qualité de la saturation (clic pour changer) : 4X recommandé"));
+
+    osBtn.flat = true;   // pas de fond : simple texte cliquable
+
+    inMeter.minDb = outMeter.minDb = -48.0f; inMeter.maxDb = outMeter.maxDb = 0.0f;
+    lufsShort.minDb = lufsMomentary.minDb = -36.0f; lufsShort.maxDb = lufsMomentary.maxDb = 6.0f;
+    lufsShort.border = lufsMomentary.border = true;
+
+    // taille de l'interface : redimensionnable, proportions fixes
+    setResizable (true, true);
+    setResizeLimits ((int) (baseW * 0.4f), (int) (baseH * 0.4f), baseW, baseH);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH);
+    uiScale = juce::jlimit (0.4f, 1.0f, (float) (double) proc.apvts.state.getProperty ("uiScale", 0.65));
+    setSize ((int) (baseW * uiScale), (int) (baseH * uiScale));
+
+    gl.setComponentPaintingEnabled (true);
+    gl.setContinuousRepainting (false);
+    gl.attachTo (*this);
+
+    addMouseListener (this, true);
+    startTimerHz (30);
+}
+
+T2FMasterMixEditor::~T2FMasterMixEditor()
+{
+    stopTimer();
+    removeMouseListener (this);
+    gl.detach();
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    setLookAndFeel (nullptr);
+}
+
+void T2FMasterMixEditor::mouseDown (const juce::MouseEvent&)
+{
+    // chaque nouveau geste devient une étape distincte d'annulation
+    proc.undo.beginNewTransaction();
+}
+
+void T2FMasterMixEditor::setUiScale (float s)
+{
+    uiScale = s;
+    proc.apvts.state.setProperty ("uiScale", s, nullptr);
+    setSize ((int) (baseW * s), (int) (baseH * s));
+}
+
+//==============================================================================
+void T2FMasterMixEditor::resized()
+{
+    const float s = (float) getWidth() / (float) baseW;
+    root.setBounds (0, 0, baseW, baseH);
+    root.setTransform (juce::AffineTransform::scale (s));
+    if (std::abs (s - uiScale) > 0.001f) { uiScale = s; proc.apvts.state.setProperty ("uiScale", s, nullptr); }
+
+    background.setBounds (0, 0, baseW, baseH);
+    overlay.setBounds (0, 0, baseW, baseH);
+
+    for (int i = 0; i < knobs.size(); ++i)
+    {
+        const auto& k = knobSpecs[(size_t) i];
+        const float box = k.s + 34.0f;
+        knobs[i]->setBounds (juce::Rectangle<float> (k.x - box * 0.5f, k.y - box * 0.5f, box, box).toNearestInt());
+    }
+
+    noiseGraph.setBounds (199, 303, 131, 111);
+    deessGraph.setBounds (368, 303, 129, 111);
+    resGraph.setBounds (46, 738, 200, 118);
+    dynEqGraph.setBounds (683, 1004, 558, 126);
+    spectrum3D.setBounds (578, 268, 772, 360);
+    purity.setBounds (828, 600, 270, 270);
+    xyPad.setBounds (1552, 520, 206, 136);
+    tubes.setBounds (1772, 290, 124, 164);
+    declickToggle.setBounds (292, 526, 62, 76);
+
+    profileGroup.setBounds (578, 722, 214, 116);
+    satGroup.setBounds (1680, 312, 100, 106);
+    heavyCheck.setBounds (1138, 704, 230, 26);
+    harmonicCheck.setBounds (1138, 743, 230, 26);
+    liveCheck.setBounds (1138, 782, 230, 26);
+    autoGainCheck.setBounds (1730, 1104, 160, 26);
+
+    voicesSlider.setBounds (1424, 760, 178, 24);
+    spreadSlider.setBounds (1424, 812, 178, 24);
+    compAmountSlider.setBounds (44, 1084, 160, 24);
+    ceilingSlider.setBounds (1286, 1018, 230, 24);
+    loudnessSlider.setBounds (1286, 1062, 230, 24);
+
+    inMeter.setBounds (1460, 74, 300, 18);
+    outMeter.setBounds (1460, 128, 300, 18);
+    lufsShort.setBounds (1627, 998, 252, 18);
+    lufsMomentary.setBounds (1627, 1044, 252, 18);
+    gainL.setBounds (572, 996, 14, 130);
+    gainR.setBounds (594, 996, 14, 130);
+    compBar.setBounds (45, 1003, 446, 16);
+
+    presetBtn.setBounds (775, 67, 467, 38);
+    prevBtn.setBounds (683, 118, 40, 34);
+    nextBtn.setBounds (723, 118, 40, 34);
+    aBtn.setBounds (792, 118, 41, 34);
+    bBtn.setBounds (832, 118, 41, 34);
+    undoBtn.setBounds (903, 118, 40, 34);
+    redoBtn.setBounds (943, 118, 40, 34);
+    bypassBtn.setBounds (1012, 118, 85, 34);
+    assistBtn.setBounds (1115, 118, 128, 34);
+    scaleBtn.setBounds (1560, 414, 76, 26);
+    voicesBtn.setBounds (1606, 733, 84, 26);
+    dynBtn.setBounds (1145, 965, 44, 28);
+    shelfBtn.setBounds (1198, 965, 44, 28);
+    settingsBtn.setBounds (1856, 66, 42, 42);
+    osBtn.setBounds (1291, 1104, 220, 28);
+}
+
+//==============================================================================
+void T2FMasterMixEditor::timerCallback()
+{
+    auto take = [] (std::atomic<float>& a) { return a.exchange (0.0f); };
+    auto db = [] (float g) { return t2f::dsp::gainToDb (g, -100.0f); };
+    auto& m = proc.meters;
+
+    inMeter.setDb (db (std::max (take (m.inPeak[0]), take (m.inPeak[1]))));
+    outMeter.setDb (db (std::max (take (m.outPeak[0]), take (m.outPeak[1]))));
+    lufsShort.setDb (m.outLufs.load());
+    lufsMomentary.setDb (m.outLufsM.load());
+    gainL.setDb (db (take (m.compOutPeak[0])));
+    gainR.setDb (db (take (m.compOutPeak[1])));
+    compBar.set (db (take (m.compInPeak)), take (m.compGr));
+    purity.setValue (m.purity.load());
+    deessGraph.update (take (m.deessDb));
+
+    noiseGraph.update();
+    resGraph.update();
+    dynEqGraph.update();
+    spectrum3D.update();
+
+    proc.finishAssistIfReady();
+    if (proc.assistMessage.isNotEmpty())
+    {
+        toast = proc.assistMessage; proc.assistMessage = {};
+        toastUntil = juce::Time::currentTimeMillis() + 9000;
+    }
+    assistBtn.repaint();
+    presetBtn.repaint();
+    aBtn.lit = proc.currentAB == 0; bBtn.lit = proc.currentAB == 1;
+    aBtn.repaint(); bBtn.repaint();
+    scaleBtn.repaint(); voicesBtn.repaint(); osBtn.repaint();
+    overlay.repaint();
+}
+
+//==============================================================================
+void T2FMasterMixEditor::showPresetMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("PRESETS");
+    for (int i = 0; i < proc.getNumPrograms(); ++i) m.addItem (i + 1, proc.getProgramName (i), true, i == proc.currentPreset);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetBtn).withMinimumWidth (presetBtn.getWidth()),
+                     [this] (int r) { if (r > 0) proc.loadPreset (r - 1); });
+}
+
+void T2FMasterMixEditor::showSettingsMenu()
+{
+    juce::PopupMenu m, os, size;
+    const int cur = (int) proc.apvts.getRawParameterValue (pid::oversampling)->load();
+    for (int i = 0; i < 4; ++i) os.addItem (10 + i, t2f::osChoices[i] + (i == 2 ? juce::String::fromUTF8 ("  (recommandé)") : juce::String()), true, cur == i);
+    for (int pct : { 50, 65, 80, 100 }) size.addItem (100 + pct, juce::String (pct) + " %", true, std::abs (uiScale * 100 - pct) < 1);
+    m.addSectionHeader ("T2F MASTER MIX v1.5");
+    m.addSubMenu (juce::String::fromUTF8 ("Qualité (sur-échantillonnage)"), os);
+    m.addSubMenu ("Taille de l'interface", size);
+    m.addSeparator();
+    m.addItem (1, juce::String::fromUTF8 ("Latence actuelle : ") + juce::String (proc.getTotalLatency() * 1000.0 / std::max (1.0, proc.getCurrentSampleRate()), 1) + " ms", false, false);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&settingsBtn), [this] (int r)
+    {
+        if (r >= 10 && r < 14)
+        {
+            auto* prm = proc.apvts.getParameter (pid::oversampling);
+            prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) (r - 10))); prm->endChangeGesture();
+        }
+        else if (r > 100) setUiScale ((float) (r - 100) / 100.0f);
+    });
+}
+
+void T2FMasterMixEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colour (0xff191c23));
+}
+
+//==============================================================================
+// Texte dynamique
+void T2FMasterMixEditor::Overlay::paint (juce::Graphics& g)
+{
+    auto& p = ed.proc;
+    // CPU
+    g.setFont (font (16.0f, W::medium));
+    g.setColour (col::label);
+    g.drawText ("CPU " + juce::String (juce::roundToInt (p.cpuLoad.load() * 100.0f)) + "%", juce::Rectangle<float> (1838, 122, 80, 22), juce::Justification::centred);
+
+    // valeurs du limiteur et du compresseur
+    auto val = [&] (const char* id) { return p.apvts.getParameter (id)->getCurrentValueAsText(); };
+    g.setFont (font (14.0f, W::condensed));
+    g.setColour (juce::Colour (0xffdfe3ec));
+    g.drawText (val (pid::limCeiling), juce::Rectangle<float> (1420, 1000, 96, 18), juce::Justification::centredRight);
+    g.drawText ("+" + val (pid::limDrive).trimCharactersAtStart ("+"), juce::Rectangle<float> (1420, 1044, 96, 18), juce::Justification::centredRight);
+    g.drawText (val (pid::compAmount), juce::Rectangle<float> (120, 1112, 84, 18), juce::Justification::centredRight);
+    const float gr = p.meters.compGr.load();
+    g.setColour (gr > 0.2f ? col::pink : col::label);
+    g.drawText ("GR " + juce::String (-gr, 1) + " dB", juce::Rectangle<float> (380, 969, 160, 18), juce::Justification::centredRight);
+
+    // latence réelle
+    g.setFont (font (17.0f, W::medium));
+    g.setColour (juce::Colour (0xffc8cedb));
+    g.drawText (juce::String::fromUTF8 ("◷  LATENCY:"), juce::Rectangle<float> (1532, 1104, 120, 28), juce::Justification::centredLeft);
+    g.setFont (font (17.0f, W::bold));
+    neonText (g, juce::String (p.getTotalLatency() * 1000.0 / std::max (1.0, p.getCurrentSampleRate()), 1) + " ms",
+              juce::Rectangle<float> (1650, 1104, 80, 28), juce::Justification::centredLeft, col::cyan);
+
+    // valeurs des LUFS
+    g.setFont (font (13.0f, W::condensed));
+    const float sL = p.meters.outLufs.load(), mL = p.meters.outLufsM.load();
+    g.setColour (col::cyan);
+    g.drawText (sL > -70 ? juce::String (sL, 1) + " LUFS S" : juce::String ("-- LUFS S"), juce::Rectangle<float> (1740, 967, 140, 18), juce::Justification::centredRight);
+    g.drawText (mL > -70 ? juce::String (mL, 1) + " M" : juce::String ("-- M"), juce::Rectangle<float> (1627, 1066, 252, 16), juce::Justification::centredRight);
+
+    // message (AI Assist, etc.)
+    if (ed.toast.isNotEmpty() && juce::Time::currentTimeMillis() < ed.toastUntil)
+    {
+        auto r = juce::Rectangle<float> (600, 248, 728, 34);
+        g.setColour (juce::Colour (0xe6161a22)); g.fillRoundedRectangle (r, 8.0f);
+        neonBox (g, r, 8.0f, col::orange, 0.7f);
+        g.setFont (font (16.0f, W::medium)); g.setColour (col::text);
+        g.drawFittedText (ed.toast, r.reduced (12, 2).toNearestInt(), juce::Justification::centred, 1);
+    }
+}

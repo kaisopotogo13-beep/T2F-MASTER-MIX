@@ -1,0 +1,29 @@
+T2F MASTER MIX - INSTALLATION
+=============================
+
+WINDOWS
+-------
+1. Copie le dossier "T2F Master Mix.vst3" dans :
+   C:\Program Files\Common Files\VST3\
+2. Ouvre ton logiciel de musique (FL Studio, Ableton, Reaper, Cubase...)
+   et lance une recherche de nouveaux plugins.
+3. "T2F Master Mix.exe" est la version autonome (sans logiciel de musique).
+
+MAC
+---
+1. Copie "T2F Master Mix.vst3" dans :
+   Macintosh HD > Bibliothèque > Audio > Plug-Ins > VST3
+   Copie "T2F Master Mix.component" (pour Logic / GarageBand) dans :
+   Macintosh HD > Bibliothèque > Audio > Plug-Ins > Components
+2. Le plugin n'est pas signé par Apple (c'est payant). Pour l'autoriser,
+   ouvre l'application Terminal et colle cette ligne, puis Entrée :
+
+   sudo xattr -cr /Library/Audio/Plug-Ins/VST3/"T2F Master Mix.vst3" /Library/Audio/Plug-Ins/Components/"T2F Master Mix.component"
+
+3. Redémarre ton logiciel de musique.
+
+CONSEILS
+--------
+- Mets T2F Master Mix sur ta piste de voix.
+- Appuie sur AI ASSIST, lance la lecture 6 secondes : tout se règle seul.
+- Pour enregistrer en direct, active LIVE MONITOR (latence très faible).

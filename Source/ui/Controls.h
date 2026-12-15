@@ -1,0 +1,407 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "Theme.h"
+
+namespace t2f::ui
+{
+    using APVTS = juce::AudioProcessorValueTreeState;
+
+    //==========================================================================
+    // Apparence : menus, bulles de valeur, infobulles
+    class LookAndFeel : public juce::LookAndFeel_V4
+    {
+    public:
+        LookAndFeel()
+        {
+            setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1b2029));
+            setColour (juce::PopupMenu::textColourId, col::text);
+            setColour (juce::PopupMenu::highlightedBackgroundColourId, col::purple.withAlpha (0.35f));
+            setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+            setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff1b2029));
+            setColour (juce::TooltipWindow::textColourId, col::text);
+            setColour (juce::TooltipWindow::outlineColourId, col::cyan.withAlpha (0.5f));
+            setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xee141821));
+            setColour (juce::BubbleComponent::outlineColourId, col::cyan.withAlpha (0.6f));
+        }
+        juce::Font getPopupMenuFont() override { return font (17.0f, W::medium); }
+        juce::Font getSliderPopupFont (juce::Slider&) override { return font (15.0f, W::semibold); }
+        int getSliderPopupPlacement (juce::Slider&) override { return juce::BubbleComponent::below; }
+        void drawBubble (juce::Graphics& g, juce::BubbleComponent&, const juce::Point<float>&, const juce::Rectangle<float>& body) override
+        {
+            g.setColour (juce::Colour (0xee141821));
+            g.fillRoundedRectangle (body, 6.0f);
+            neonBox (g, body, 6.0f, col::cyan, 0.8f);
+        }
+        void drawTooltip (juce::Graphics& g, const juce::String& text, int w, int h) override
+        {
+            auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h);
+            g.setColour (juce::Colour (0xf2161a22)); g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (col::cyan.withAlpha (0.5f)); g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+            g.setColour (col::text); g.setFont (font (15.0f, W::medium));
+            g.drawFittedText (text, r.reduced (10, 6).toNearestInt(), juce::Justification::centredLeft, 6);
+        }
+        juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> pos, juce::Rectangle<int> parent) override
+        {
+            const float tw = juce::GlyphArrangement::getStringWidth (font (15.0f), text);
+            const int w = juce::jmin (380, 30 + (int) tw);
+            const int lines = 1 + (int) (tw / 360.0f);
+            const int h = 14 + lines * 20;
+            return juce::Rectangle<int> (pos.x + 12, pos.y + 18, w, h).constrainedWithin (parent);
+        }
+    };
+
+    //==========================================================================
+    // Potard en métal (image réelle) avec anneau néon
+    class ImageKnob : public juce::Slider
+    {
+    public:
+        enum class Ring { neon, gold };
+
+        ImageKnob (APVTS& s, const juce::String& id, juce::Image img, Ring ring = Ring::neon, bool bipolar_ = false)
+            : knob (std::move (img)), ringType (ring), bipolar (bipolar_)
+        {
+            setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+            setMouseDragSensitivity (260);
+            setPopupDisplayEnabled (true, true, nullptr, 1200);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            attachment = std::make_unique<APVTS::SliderAttachment> (s, id, *this);
+            if (auto* p = s.getParameter (id))
+            {
+                setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+                setTooltip (p->getName (64));
+            }
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            const float box = std::min (b.getWidth(), b.getHeight());
+            const auto c = b.getCentre();
+            const float knobD = box - 34.0f;
+            const float rTicks = knobD * 0.5f + 12.0f, rArc = knobD * 0.5f + 6.0f;
+            const auto rp = getRotaryParameters();
+            const float pos = (float) valueToProportionOfLength (getValue());
+            const float a0 = rp.startAngleRadians, a1 = rp.endAngleRadians;
+            const float av = a0 + pos * (a1 - a0);
+
+            // graduations
+            g.setColour (juce::Colour (0xff9aa2b2).withAlpha (0.5f));
+            for (int i = 0; i < 15; ++i)
+            {
+                const float a = a0 + (a1 - a0) * (float) i / 14.0f;
+                auto p1 = c.getPointOnCircumference (rTicks - 2.5f, a), p2 = c.getPointOnCircumference (rTicks + 2.5f, a);
+                g.drawLine ({ p1, p2 }, 1.2f);
+            }
+
+            // anneau néon
+            const float from = bipolar ? (a0 + a1) * 0.5f : a0;
+            if (std::abs (av - from) > 0.01f)
+            {
+                juce::Path arc;
+                arc.addCentredArc (c.x, c.y, rArc, rArc, 0.0f, std::min (from, av), std::max (from, av), true);
+                const float w = knobD > 90.0f ? 5.0f : 3.5f;
+                const float glow = isMouseOverOrDragging() ? 1.15f : 1.0f;
+                if (ringType == Ring::gold)
+                {
+                    juce::ColourGradient gr (col::gold, c.x - rArc, c.y + rArc, juce::Colour (0xffc65cff), c.x + rArc, c.y - rArc, false);
+                    gr.addColour (0.7, juce::Colour (0xffff9f40));
+                    neonStroke (g, arc, gr, w, glow);
+                }
+                else neonStroke (g, arc, blueToPink (c.x - rArc, c.y + rArc, c.x + rArc, c.y - rArc), w, glow);
+            }
+
+            // potard (image réelle), tourné selon la valeur
+            const float ang = -0.75f * juce::MathConstants<float>::pi + pos * 1.5f * juce::MathConstants<float>::pi;
+            const auto& img = scaledImage ((int) std::ceil (knobD * scaleHint (g)));
+            if (img.isValid())
+            {
+                // ombre portée
+                juce::ColourGradient sh (juce::Colours::black.withAlpha (0.55f), c.x, c.y + 6, juce::Colours::transparentBlack, c.x + knobD * 0.62f, c.y + 6, true);
+                g.setGradientFill (sh);
+                g.fillEllipse (c.x - knobD * 0.62f, c.y + 6 - knobD * 0.62f, knobD * 1.24f, knobD * 1.24f);
+                const float s = knobD / (float) img.getWidth();
+                g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+                g.drawImageTransformed (img, juce::AffineTransform::translation (-img.getWidth() * 0.5f, -img.getHeight() * 0.5f)
+                                                .scaled (s).rotated (ang).translated (c.x, c.y));
+            }
+        }
+
+        std::function<void()> onGestureStart;
+        void startedDragging() override { if (onGestureStart) onGestureStart(); }
+
+    private:
+        static float scaleHint (juce::Graphics& g)
+        {
+            return std::max (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        }
+        const juce::Image& scaledImage (int px)
+        {
+            px = juce::jlimit (16, 512, px);
+            if (cached.isNull() || cachedSize != px)
+            {
+                cachedSize = px;
+                cached = knob.rescaled (px, px, juce::Graphics::highResamplingQuality);
+            }
+            return cached;
+        }
+
+        juce::Image knob, cached;
+        int cachedSize = 0;
+        Ring ringType;
+        bool bipolar;
+        std::unique_ptr<APVTS::SliderAttachment> attachment;
+    };
+
+    //==========================================================================
+    // Curseur horizontal : piste néon + poignée en métal (image réelle)
+    class NeonSlider : public juce::Slider
+    {
+    public:
+        NeonSlider (APVTS& s, const juce::String& id, juce::Image thumbImg) : thumb (std::move (thumbImg))
+        {
+            setSliderStyle (juce::Slider::LinearHorizontal);
+            setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            setPopupDisplayEnabled (true, true, nullptr, 1200);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            attachment = std::make_unique<APVTS::SliderAttachment> (s, id, *this);
+            if (auto* p = s.getParameter (id))
+            {
+                setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+                setTooltip (p->getName (64));
+            }
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            auto b = getLocalBounds().toFloat();
+            const float tw = 32.0f, th = tw * (float) thumb.getHeight() / (float) std::max (1, thumb.getWidth());
+            auto track = juce::Rectangle<float> (b.getX() + tw * 0.3f, b.getCentreY() - 3.5f, b.getWidth() - tw * 0.6f, 7.0f);
+            g.setColour (col::track);
+            g.fillRoundedRectangle (track, 3.5f);
+            const float pos = (float) valueToProportionOfLength (getValue());
+            auto fill = track.withWidth (std::max (4.0f, track.getWidth() * pos));
+            juce::Path p; p.addRoundedRectangle (fill, 3.5f);
+            const auto gr = juce::ColourGradient (col::blue, fill.getX(), 0, col::purple, track.getRight(), 0, false);
+            // halo
+            for (auto h : { 10.0f, 6.0f, 3.0f })
+            {
+                auto gg = gr; for (int i = 0; i < gg.getNumColours(); ++i) gg.setColour (i, gg.getColour (i).withAlpha (0.12f));
+                g.setGradientFill (gg);
+                g.fillRoundedRectangle (fill.expanded (h * 0.5f), 3.5f + h * 0.5f);
+            }
+            g.setGradientFill (gr); g.fillPath (p);
+            const float x = track.getX() + track.getWidth() * pos;
+            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            g.drawImage (thumb, juce::Rectangle<float> (x - tw * 0.5f, b.getCentreY() - th * 0.5f, tw, th));
+        }
+
+        std::function<void()> onGestureStart;
+        void startedDragging() override { if (onGestureStart) onGestureStart(); }
+
+    private:
+        juce::Image thumb;
+        std::unique_ptr<APVTS::SliderAttachment> attachment;
+    };
+
+    //==========================================================================
+    // Interrupteur (images réelles ON / OFF) + étiquette ON/OFF
+    class ImageToggle : public juce::ToggleButton
+    {
+    public:
+        ImageToggle (APVTS& s, const juce::String& id, juce::Image on, juce::Image off) : imgOn (std::move (on)), imgOff (std::move (off))
+        {
+            attachment = std::make_unique<APVTS::ButtonAttachment> (s, id, *this);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            if (auto* p = s.getParameter (id)) setTooltip (p->getName (64));
+        }
+        void paintButton (juce::Graphics& g, bool, bool) override
+        {
+            auto b = getLocalBounds().toFloat();
+            auto top = b.removeFromTop (b.getHeight() * 0.5f);
+            const auto& img = getToggleState() ? imgOn : imgOff;
+            const float w = top.getWidth(), h = w * (float) img.getHeight() / (float) img.getWidth();
+            auto ir = juce::Rectangle<float> (top.getX(), top.getCentreY() - h * 0.5f, w, h);
+            if (getToggleState())
+            {
+                juce::ColourGradient glow (col::cyan.withAlpha (0.35f), ir.getCentreX(), ir.getCentreY(), col::cyan.withAlpha (0.0f), ir.getRight() + 10, ir.getCentreY(), true);
+                g.setGradientFill (glow); g.fillEllipse (ir.expanded (10, 14));
+            }
+            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            g.drawImage (img, ir);
+            auto pill = juce::Rectangle<float> (b.getX() + 4, b.getY() + 8, 48, 22);
+            g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (pill, 6.0f);
+            if (getToggleState()) neonBox (g, pill, 6.0f, col::cyan, 0.8f);
+            else { g.setColour (juce::Colours::white.withAlpha (0.18f)); g.drawRoundedRectangle (pill, 6.0f, 1.0f); }
+            g.setColour (getToggleState() ? col::cyan : col::label);
+            g.setFont (font (14.0f, W::medium));
+            g.drawText (getToggleState() ? "ON" : "OFF", pill, juce::Justification::centred);
+        }
+    private:
+        juce::Image imgOn, imgOff;
+        std::unique_ptr<APVTS::ButtonAttachment> attachment;
+    };
+
+    //==========================================================================
+    // Case à cocher / bouton radio / bouton « pilule » liés à un paramètre booléen
+    class NeonCheck : public juce::ToggleButton
+    {
+    public:
+        enum class Style { check, radio, monitor };
+        NeonCheck (APVTS& s, const juce::String& id, const juce::String& caption, Style st = Style::check) : style (st)
+        {
+            setButtonText (caption);
+            attachment = std::make_unique<APVTS::ButtonAttachment> (s, id, *this);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+        void paintButton (juce::Graphics& g, bool over, bool) override
+        {
+            auto b = getLocalBounds().toFloat();
+            const bool on = getToggleState();
+            const float sz = 17.0f;
+            auto box = juce::Rectangle<float> (b.getX() + 1, b.getCentreY() - sz * 0.5f, sz, sz);
+            float textX = box.getRight() + 14.0f;
+            if (style == Style::monitor)
+            {
+                juce::Path p;
+                const auto c = box.getCentre();
+                p.addEllipse (c.x - 2.5f, c.y - 2.5f, 5, 5);
+                for (float r : { 6.5f, 10.5f })
+                {
+                    p.addCentredArc (c.x, c.y, r, r, 0, -2.3f, -0.85f, true);
+                    p.addCentredArc (c.x, c.y, r, r, 0, 0.85f, 2.3f, true);
+                }
+                if (on) neonStroke (g, p, col::cyan, 1.4f, 0.9f);
+                else { g.setColour (col::label); g.strokePath (p, juce::PathStrokeType (1.4f)); }
+                textX = box.getRight() + 10.0f;
+            }
+            else
+            {
+                const float rad = style == Style::radio ? sz * 0.5f : 4.0f;
+                if (on)
+                {
+                    neonBox (g, box, rad, col::cyan, 1.0f);
+                    neonDot (g, box.getCentre(), style == Style::radio ? 4.0f : 4.5f, col::cyan, 0.9f);
+                }
+                else
+                {
+                    g.setColour (juce::Colour (0xff6b7384).brighter (over ? 0.3f : 0.0f));
+                    g.drawRoundedRectangle (box, rad, 1.5f);
+                }
+            }
+            g.setColour (on && style == Style::monitor ? col::cyan : juce::Colour (0xffdfe3ec));
+            g.setFont (font (17.0f, W::medium));
+            g.drawText (getButtonText(), juce::Rectangle<float> (textX, b.getY(), b.getRight() - textX, b.getHeight()), juce::Justification::centredLeft);
+        }
+    private:
+        Style style;
+        std::unique_ptr<APVTS::ButtonAttachment> attachment;
+    };
+
+    //==========================================================================
+    // Groupe de choix (paramètre à choix) : boutons radio ou pilules
+    class ChoiceGroup : public juce::Component
+    {
+    public:
+        enum class Style { radios, pills };
+        ChoiceGroup (APVTS& s, const juce::String& id, Style st, int columns = 1) : style (st), cols (columns)
+        {
+            param = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id));
+            jassert (param != nullptr);
+            attach = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, s.undoManager);
+            attach->sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+        juce::StringArray labels;   // si vide : noms du paramètre
+        float gap = 10.0f, rowGap = 22.0f;
+
+        juce::Rectangle<float> itemBounds (int i) const
+        {
+            const int n = count();
+            const int rows = (n + cols - 1) / cols;
+            const float w = ((float) getWidth() - gap * (cols - 1)) / cols;
+            const float h = style == Style::pills ? ((float) getHeight() - gap * (rows - 1)) / rows : ((float) getHeight() - rowGap * (rows - 1)) / rows;
+            const int r = i / cols, c = i % cols;
+            return { c * (w + gap), r * (h + (style == Style::pills ? gap : rowGap)), w, h };
+        }
+        int count() const { return labels.isEmpty() ? param->choices.size() : labels.size(); }
+
+        void paint (juce::Graphics& g) override
+        {
+            const int cur = param->getIndex();
+            for (int i = 0; i < count(); ++i)
+            {
+                auto r = itemBounds (i);
+                const bool on = i == cur, over = i == hover;
+                const auto txt = labels.isEmpty() ? param->choices[i] : labels[i];
+                if (style == Style::pills)
+                {
+                    g.setColour (on ? col::cyan.withAlpha (0.18f) : juce::Colour (0xff1d222b));
+                    g.fillRoundedRectangle (r.reduced (0.5f), 6.0f);
+                    if (on) neonBox (g, r.reduced (0.5f), 6.0f, col::cyan, 1.0f);
+                    else { g.setColour (juce::Colours::white.withAlpha (over ? 0.3f : 0.16f)); g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f); }
+                    g.setColour (on ? juce::Colours::white : juce::Colour (0xffc8cedb));
+                    g.setFont (font (16.0f, W::medium));
+                    g.drawText (txt, r, juce::Justification::centred);
+                }
+                else
+                {
+                    auto dot = juce::Rectangle<float> (r.getX() + 1, r.getCentreY() - 8, 16, 16);
+                    if (on) { neonBox (g, dot, 8.0f, col::cyan, 1.0f); neonDot (g, dot.getCentre(), 3.8f, col::cyan); }
+                    else { g.setColour (juce::Colour (0xff6b7384).brighter (over ? 0.3f : 0.0f)); g.drawEllipse (dot, 2.0f); }
+                    g.setColour (juce::Colour (0xffdfe3ec));
+                    g.setFont (font (18.0f, W::medium));
+                    g.drawText (txt, r.withTrimmedLeft (28), juce::Justification::centredLeft);
+                }
+            }
+        }
+        void mouseMove (const juce::MouseEvent& e) override { const int h = hit (e.position); if (h != hover) { hover = h; repaint(); } }
+        void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const int h = hit (e.position);
+            if (h >= 0) attach->setValueAsCompleteGesture ((float) h);
+        }
+    private:
+        int hit (juce::Point<float> p) const { for (int i = 0; i < count(); ++i) if (itemBounds (i).contains (p)) return i; return -1; }
+        juce::AudioParameterChoice* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> attach;
+        Style style; int cols; int hover = -1;
+    };
+
+    //==========================================================================
+    // Bouton texte de l'en-tête (avec option néon et état « allumé »)
+    class HeaderButton : public juce::Button
+    {
+    public:
+        HeaderButton (const juce::String& name) : juce::Button (name) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+        juce::Colour accent = col::cyan;
+        bool lit = false, flat = false;
+        std::function<void (juce::Graphics&, juce::Rectangle<float>)> drawContent;
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            auto r = getLocalBounds().toFloat().reduced (0.5f);
+            const bool on = this->lit || getToggleState();
+            if (flat)
+            {
+                if (over) { g.setColour (juce::Colours::white.withAlpha (0.05f)); g.fillRoundedRectangle (r, 6.0f); }
+                if (drawContent) drawContent (g, r);
+                return;
+            }
+            juce::ColourGradient bg (juce::Colour (0xff2b313d), 0, r.getY(), juce::Colour (0xff20242d), 0, r.getBottom(), false);
+            if (on) bg = juce::ColourGradient (accent.withAlpha (0.22f).overlaidWith (juce::Colour (0x00000000)), 0, r.getY(), juce::Colour (0xff20242d), 0, r.getBottom(), false);
+            g.setGradientFill (bg); g.fillRoundedRectangle (r, 7.0f);
+            if (on) neonBox (g, r, 7.0f, accent, 1.0f);
+            else { g.setColour (juce::Colours::white.withAlpha (over ? 0.25f : 0.12f)); g.drawRoundedRectangle (r, 7.0f, 1.0f); }
+            if (down) { g.setColour (juce::Colours::black.withAlpha (0.15f)); g.fillRoundedRectangle (r, 7.0f); }
+            if (drawContent) drawContent (g, r);
+            else
+            {
+                g.setFont (font (15.0f, W::semibold));
+                if (on) neonText (g, getButtonText(), r, juce::Justification::centred, accent);
+                else { g.setColour (juce::Colour (0xffc8cedb)); g.drawText (getButtonText(), r, juce::Justification::centred); }
+            }
+        }
+    };
+}

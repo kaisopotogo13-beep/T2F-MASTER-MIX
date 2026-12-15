@@ -93,7 +93,8 @@ public:
 
     // ---- pour l'interface
     Meters meters;
-    ScopeFifo scope;
+    ScopeFifo scope, inScope;
+    std::atomic<float> cpuLoad { 0.0f };
     const t2f::dsp::SpectralCleaner& spectral() const { return spectralCleaner; }
     const t2f::dsp::DynamicEQ& dynEq() const { return dynamicEq; }
     double getCurrentSampleRate() const { return sr; }
