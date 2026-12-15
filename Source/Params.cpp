@@ -1,0 +1,105 @@
+#include "Params.h"
+
+namespace
+{
+    using namespace juce;
+
+    String fmtPct   (float v, int) { return String (roundToInt (v)) + " %"; }
+    String fmtDb    (float v, int) { return (v > 0.049f ? "+" : "") + String (v, 1) + " dB"; }
+    String fmtHz    (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, v >= 10000.0f ? 1 : 2) + " kHz"
+                                                         : String (roundToInt (v)) + " Hz"; }
+    String fmtMs    (float v, int) { return v < 10.0f ? String (v, 1) + " ms" : String (roundToInt (v)) + " ms"; }
+    String fmtRatio (float v, int) { return String (v, 1) + ":1"; }
+    String fmtSemi  (float v, int) { return (v > 0.049f ? "+" : "") + String (v, 1) + " st"; }
+    String fmtCents (float v, int) { return String (roundToInt (v)) + " ct"; }
+    String fmtVoices(float v, int) { const int n = roundToInt (v); return n == 0 ? String ("OFF") : String (n) + (n > 1 ? " voix" : " voix"); }
+
+    float parseHz (const String& t) { const float v = t.getFloatValue(); return t.containsIgnoreCase ("k") ? v * 1000.0f : v; }
+
+    NormalisableRange<float> skewed (float lo, float hi, float centre, float step = 0.0f)
+    {
+        NormalisableRange<float> r (lo, hi, step);
+        r.setSkewForCentre (centre);
+        return r;
+    }
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout layout;
+
+    auto F = [&] (const char* id, const char* name, NormalisableRange<float> r, float def,
+                  std::function<String (float, int)> fmt, bool hz = false)
+    {
+        auto a = AudioParameterFloatAttributes().withStringFromValueFunction (std::move (fmt));
+        if (hz) a = a.withValueFromStringFunction (parseHz);
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def, a));
+    };
+    auto B = [&] (const char* id, const char* name, bool def)
+    {
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def));
+    };
+    auto C = [&] (const char* id, const char* name, const StringArray& choices, int def)
+    {
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, choices, def));
+    };
+    const NormalisableRange<float> pct (0.0f, 100.0f, 0.1f);
+
+    // Général
+    B (pid::bypass,       "Bypass", false);
+    C (pid::voiceProfile, "Voice Profile", voiceProfiles, 0);
+    B (pid::heavyCleanse, "Heavy Cleanse", false);
+    B (pid::harmonicRec,  "Harmonic Recovery", true);
+    B (pid::liveMonitor,  "Live Monitor", false);
+
+    // Clean & Restore
+    F (pid::dnAmount,    "Neural De-Noise",     pct, 60.0f, fmtPct);
+    F (pid::deessAmount, "De-Ess Sibilance",    pct, 40.0f, fmtPct);
+    F (pid::deessFreq,   "De-Ess Frequency",    skewed (3000.0f, 12000.0f, 6000.0f), 6500.0f, fmtHz, true);
+    F (pid::drvAmount,   "De-Reverb Room Echo", pct, 20.0f, fmtPct);
+    F (pid::drvDamp,     "De-Reverb Dampening", pct, 50.0f, fmtPct);
+    B (pid::declickOn,   "De-Click On", true);
+    F (pid::declickSens, "De-Click Sensitivity", pct, 45.0f, fmtPct);
+    F (pid::plosiveSens, "Plosive Sensitivity",  pct, 55.0f, fmtPct);
+    F (pid::resLow,      "Resonance Low",  pct, 35.0f, fmtPct);
+    F (pid::resMid,      "Resonance Mid",  pct, 25.0f, fmtPct);
+    F (pid::resHigh,     "Resonance High", pct, 45.0f, fmtPct);
+    F (pid::clarity,     "Clarity", pct, 55.0f, fmtPct);
+
+    // Vocal FX
+    F (pid::tuneAmount,  "Auto-Pitch Speed", pct, 50.0f, fmtPct);
+    C (pid::tuneScale,   "Auto-Pitch Scale", scaleNames(), 0);
+    F (pid::formant,     "Formant Shift", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f, fmtSemi);
+    C (pid::satMode,     "Saturation Mode", satModes, 0);
+    F (pid::satDrive,    "Saturation Drive", pct, 25.0f, fmtPct);
+    F (pid::reverbMix,   "Lush Reverb", pct, 18.0f, fmtPct);
+    F (pid::spaceSize,   "Dimension Size", pct, 50.0f, fmtPct);
+    F (pid::spaceDelay,  "Dimension Delay", pct, 15.0f, fmtPct);
+    F (pid::spaceWidth,  "Space Width", pct, 70.0f, fmtPct);
+    F (pid::dblVoices,   "Doubler Voices", NormalisableRange<float> (0.0f, 4.0f, 1.0f), 0.0f, fmtVoices);
+    F (pid::dblSpread,   "Doubler Stereo Spread", pct, 60.0f, fmtPct);
+    F (pid::dblDetune,   "Doubler Detune", NormalisableRange<float> (0.0f, 30.0f, 0.1f), 10.0f, fmtCents);
+    F (pid::air,         "Air & Shine", pct, 35.0f, fmtPct);
+
+    // Master
+    F (pid::compAmount,  "Opto Amount", pct, 35.0f, fmtPct);
+    F (pid::compRatio,   "Opto Ratio",  skewed (1.5f, 10.0f, 3.5f), 3.0f, fmtRatio);
+    F (pid::compAttack,  "Opto Attack", skewed (1.0f, 50.0f, 10.0f), 10.0f, fmtMs);
+    F (pid::compRelease, "Opto Release", skewed (50.0f, 1500.0f, 300.0f), 250.0f, fmtMs);
+    B (pid::deqDynamic,  "Dynamic EQ Mode", true);
+    B (pid::deq3Shelf,   "Air Band Shelf", true);
+    F (pid::deq1Freq,    "DynEQ Band 1 Freq", skewed (60.0f, 1200.0f, 280.0f), 280.0f, fmtHz, true);
+    F (pid::deq1Gain,    "DynEQ Band 1 Gain", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 1.5f, fmtDb);
+    F (pid::deq2Freq,    "DynEQ Band 2 Freq", skewed (400.0f, 8000.0f, 2000.0f), 1800.0f, fmtHz, true);
+    F (pid::deq2Gain,    "DynEQ Band 2 Gain", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), -2.5f, fmtDb);
+    F (pid::deq3Freq,    "DynEQ Air Freq", skewed (4000.0f, 18000.0f, 10000.0f), 11000.0f, fmtHz, true);
+    F (pid::deq3Gain,    "DynEQ Air Gain", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 2.5f, fmtDb);
+    F (pid::limCeiling,  "Limiter Ceiling", NormalisableRange<float> (-12.0f, 0.0f, 0.01f), -0.3f, fmtDb);
+    F (pid::limRelease,  "Limiter Release", skewed (1.0f, 500.0f, 60.0f), 60.0f, fmtMs);
+    F (pid::limDrive,    "Limiter Loudness", NormalisableRange<float> (0.0f, 18.0f, 0.01f), 3.0f, fmtDb);
+    C (pid::oversampling,"Oversampling", osChoices, 2);
+    B (pid::autoGain,    "Auto-Gain", true);
+
+    return layout;
+}
