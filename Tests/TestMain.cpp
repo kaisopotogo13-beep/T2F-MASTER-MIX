@@ -2,9 +2,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include <cstdio>
-#if JUCE_WINDOWS
- #include <windows.h>
-#endif
 
 
 namespace

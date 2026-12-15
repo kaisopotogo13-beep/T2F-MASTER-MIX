@@ -6,3 +6,7 @@ target_include_directories(T2FTests PRIVATE ../Source)
 target_include_directories(T2FTests SYSTEM PRIVATE ../ThirdParty/r8brain ../ThirdParty/rnnoise/include)
 target_link_libraries(T2FTests PRIVATE juce::juce_opengl)
 target_link_libraries(T2FTests PRIVATE T2FAssets)
+
+if(MSVC)
+    target_compile_options(T2FTests PRIVATE /utf-8 /bigobj)
+endif()

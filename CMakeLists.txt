@@ -99,6 +99,12 @@ target_link_libraries(T2FMasterMix
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
+# MSVC : sources en UTF-8 (accents des textes) et gros fichiers objets
+if(MSVC)
+    target_compile_options(T2FMasterMix PRIVATE /utf-8 /bigobj)
+    target_compile_options(rnnoise PRIVATE /utf-8)
+endif()
+
 # Banc d'essai hors-ligne (tests du son), facultatif
 option(T2F_BUILD_TESTS "Construire les tests" OFF)
 if(T2F_BUILD_TESTS)
