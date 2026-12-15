@@ -4,12 +4,12 @@ using namespace t2f::ui;
 
 namespace
 {
-    enum KnobKind { big = 0, small = 1, goldK = 2 };
+    enum KnobKind { kBig = 0, kSmall = 1, kGold = 2 };   // (« small » est une macro sous Windows)
 
     juce::Image knobImage (int kind)
     {
-        if (kind == goldK) return image (BinaryData::knob_gold_png, BinaryData::knob_gold_pngSize);
-        if (kind == small) return image (BinaryData::knob_small_png, BinaryData::knob_small_pngSize);
+        if (kind == kGold) return image (BinaryData::knob_gold_png, BinaryData::knob_gold_pngSize);
+        if (kind == kSmall) return image (BinaryData::knob_small_png, BinaryData::knob_small_pngSize);
         return image (BinaryData::knob_silver_png, BinaryData::knob_silver_pngSize);
     }
 
@@ -43,26 +43,26 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
 
     // ---- potards (positions de la maquette : centre x, y et diamètre)
     knobSpecs = {
-        { pid::dnAmount,    113, 360,  96, "ACTIVE REDUCTION", big,   20, 14, false },
-        { pid::drvAmount,   113, 578,  90, "ROOM ECHO",        big,   20, 14, false },
-        { pid::drvDamp,     217, 586,  46, "DAMPENING",        small, 14, 14, false },
-        { pid::declickSens, 395, 578,  46, "SENS.",            small, 14, 14, false },
-        { pid::plosiveSens, 467, 578,  46, "SENS.",            small, 14, 14, false },
-        { pid::clarity,     396, 752, 118, "CLARITY",          big,   24, 19, false },
-        { pid::tuneAmount, 1489, 360,  90, "AUTO-PITCH",       big,   16, 14, false },
-        { pid::formant,    1597, 334,  48, "",                 small, 14, 14, true  },
-        { pid::reverbMix,  1482, 584,  50, "LUSH REVERB",      small, 16, 14, false },
-        { pid::spaceWidth, 1827, 584,  50, "SPACE WIDTH",      small, 16, 14, false },
-        { pid::dblDetune,  1648, 810,  46, "DETUNE",           small, 14, 14, false },
-        { pid::air,        1805, 790,  80, "HIGH",             goldK, 18, 14, false },
-        { pid::compRatio,   255, 1084, 46, "RATIO",            small, 10, 14, false },
-        { pid::compAttack,  357, 1084, 46, "ATTACK",           small, 10, 14, false },
-        { pid::compRelease, 460, 1084, 46, "RELEASE",          small, 10, 14, false },
-        { pid::limRelease, 1563, 1024, 48, "RELEASE",          small, 10, 14, false },
+        { pid::dnAmount,    113, 360,  96, "ACTIVE REDUCTION", kBig,   20, 14, false },
+        { pid::drvAmount,   113, 578,  90, "ROOM ECHO",        kBig,   20, 14, false },
+        { pid::drvDamp,     217, 586,  46, "DAMPENING",        kSmall, 14, 14, false },
+        { pid::declickSens, 395, 578,  46, "SENS.",            kSmall, 14, 14, false },
+        { pid::plosiveSens, 467, 578,  46, "SENS.",            kSmall, 14, 14, false },
+        { pid::clarity,     396, 752, 118, "CLARITY",          kBig,   24, 19, false },
+        { pid::tuneAmount, 1489, 360,  90, "AUTO-PITCH",       kBig,   16, 14, false },
+        { pid::formant,    1597, 334,  48, "",                 kSmall, 14, 14, true  },
+        { pid::reverbMix,  1482, 584,  50, "LUSH REVERB",      kSmall, 16, 14, false },
+        { pid::spaceWidth, 1827, 584,  50, "SPACE WIDTH",      kSmall, 16, 14, false },
+        { pid::dblDetune,  1648, 810,  46, "DETUNE",           kSmall, 14, 14, false },
+        { pid::air,        1805, 790,  80, "HIGH",             kGold, 18, 14, false },
+        { pid::compRatio,   255, 1084, 46, "RATIO",            kSmall, 10, 14, false },
+        { pid::compAttack,  357, 1084, 46, "ATTACK",           kSmall, 10, 14, false },
+        { pid::compRelease, 460, 1084, 46, "RELEASE",          kSmall, 10, 14, false },
+        { pid::limRelease, 1563, 1024, 48, "RELEASE",          kSmall, 10, 14, false },
     };
     for (auto& k : knobSpecs)
     {
-        auto* kn = knobs.add (new ImageKnob (pr.apvts, k.id, knobImage (k.kind), k.kind == goldK ? ImageKnob::Ring::gold : ImageKnob::Ring::neon, k.bipolar));
+        auto* kn = knobs.add (new ImageKnob (pr.apvts, k.id, knobImage (k.kind), k.kind == kGold ? ImageKnob::Ring::gold : ImageKnob::Ring::neon, k.bipolar));
         kn->onGestureStart = [this] { proc.undo.beginNewTransaction(); };
         root.addAndMakeVisible (kn);
     }

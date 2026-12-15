@@ -102,6 +102,7 @@ target_link_libraries(T2FMasterMix
 # MSVC : sources en UTF-8 (accents des textes) et gros fichiers objets
 if(MSVC)
     target_compile_options(T2FMasterMix PRIVATE /utf-8 /bigobj)
+    target_compile_definitions(T2FMasterMix PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(rnnoise PRIVATE /utf-8)
 endif()
 
