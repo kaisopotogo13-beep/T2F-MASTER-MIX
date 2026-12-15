@@ -12,18 +12,20 @@ namespace t2f::dsp
     };
 
     //==========================================================================
-    // De-esser à bande séparée : détecte les sifflantes autour de la fréquence
-    // choisie et n'atténue que la partie aiguë (le corps de la voix est intact).
+    // De-esser à bande séparée et seuil adaptatif : il compare les sifflantes au
+    // timbre habituel de la voix (et non à un seuil fixe), donc il n'agit que sur
+    // les « S » vraiment trop forts. Séparation complémentaire : aucune coloration.
     class DeEsser
     {
     public:
         void prepare (double sampleRate)
         {
             sr = sampleRate;
-            for (auto& c : ch) { c.split.set (sr, 5000.0); c.split.reset(); c.det.reset(); c.full.reset(); }
-            bandEnv.set (sr, 0.3f, 35.0f); fullEnv.set (sr, 5.0f, 80.0f);
-            gA = timeCoef (sr, 0.5f); gR = timeCoef (sr, 45.0f);
-            gain = 1.0f; lastF = -1.0f;
+            for (auto& c : ch) { c.lo.reset(); c.det.reset(); c.full.reset(); }
+            bandEnv.set (sr, 0.5f, 30.0f); fullEnv.set (sr, 3.0f, 60.0f);
+            gA = timeCoef (sr, 1.0f); gR = timeCoef (sr, 55.0f);
+            refCoef = timeCoef (sr, 1500.0f);
+            gain = 1.0f; lastF = -1.0f; ref = -12.0f; lastDb = 0.0f;
         }
 
         void setParams (float amount01, float freqHz)
@@ -32,10 +34,15 @@ namespace t2f::dsp
             if (std::abs (freqHz - lastF) > 1.0f)
             {
                 lastF = freqHz;
-                for (auto& c : ch) { c.split.retune (sr, freqHz * 0.72); c.det.bandpass (sr, freqHz, 1.3); c.full.highpass (sr, 150.0, 0.7); }
+                for (auto& c : ch)
+                {
+                    c.det.bandpass (sr, freqHz, 1.4); c.full.highpass (sr, 150.0, 0.7071);
+                    c.lo.lowpass (sr, freqHz * 0.75, 0.7071);
+                }
             }
-            thr = 0.55f - 0.35f * amount01;     // rapport bande / total au-delà duquel on agit
-            maxRed = 4.0f + 14.0f * amount01;   // réduction maximale (dB)
+            margin = 10.0f - 5.0f * amount01;           // marge au-dessus du timbre habituel (dB)
+            maxRed = 2.0f + 9.0f * amount01;            // réduction maximale (dB)
+            slope = 0.35f + 0.4f * amount01;
         }
 
         void process (float* const* data, int numCh, int n) noexcept
@@ -51,20 +58,24 @@ namespace t2f::dsp
                     b = std::max (b, std::abs (ch[(size_t) c].det.process (x)));
                     f = std::max (f, std::abs (ch[(size_t) c].full.process (x)));
                 }
-                const float be = bandEnv.process (b), fe = fullEnv.process (f);
+                const float bDb = gainToDb (bandEnv.process (b) + 1.0e-7f), fDb = gainToDb (fullEnv.process (f) + 1.0e-7f);
+                const float rel = bDb - fDb;
+                if (fDb > -50.0f) ref = rel + refCoef * (ref - rel);   // timbre habituel (moyenne lente)
                 float target = 1.0f;
-                if (amount > 0.001f && be > 1.0e-4f)
+                if (amount > 0.001f && bDb > -55.0f)
                 {
-                    const float ratio = be / (fe + 1.0e-5f);
-                    if (ratio > thr) target = dbToGain (-std::min (maxRed, 20.0f * std::log10 (ratio / thr) * 2.5f));
+                    const float excess = rel - (ref + margin);
+                    if (excess > 0.0f) target = dbToGain (-std::min (maxRed, excess * slope));
                 }
                 gain = target + (target < gain ? gA : gR) * (gain - target);
                 peakRed = std::max (peakRed, 1.0f - gain);
+                // séparation complémentaire : seule la bande des sifflantes baisse,
+                // gain lissé échantillon par échantillon (aucun changement de filtre = aucun artefact)
                 for (int c = 0; c < numCh; ++c)
                 {
-                    float lo, hi;
-                    ch[(size_t) c].split.process (data[c][i], lo, hi);
-                    data[c][i] = lo + hi * gain;
+                    const float x = data[c][i];
+                    const float lo = ch[(size_t) c].lo.process (x);
+                    data[c][i] = lo + gain * (x - lo);
                 }
             }
             reductionDb = -gainToDb (1.0f - peakRed, -40.0f);
@@ -73,11 +84,12 @@ namespace t2f::dsp
         float reductionDb = 0.0f;
 
     private:
-        struct Chan { LR4 split; Biquad det, full; };
+        struct Chan { Biquad lo, det, full; };
         std::array<Chan, 2> ch;
         Envelope bandEnv, fullEnv;
         double sr = 48000.0;
-        float amount = 0, thr = 0.4f, maxRed = 10.0f, gA = 0, gR = 0, gain = 1.0f, lastF = -1.0f;
+        float amount = 0, margin = 5.0f, maxRed = 8.0f, slope = 0.6f, gA = 0, gR = 0, gain = 1.0f, lastF = 6000.0f, ref = -12.0f, refCoef = 0.999f, lastDb = 0.0f;
+        unsigned counter = 0;
     };
 
     //==========================================================================
@@ -175,7 +187,7 @@ namespace t2f::dsp
         void prepare (double sampleRate)
         {
             sr = sampleRate; grFast = grSlow = 0.0f; held = 0.0f;
-            rms.set (sr, 2.0f, 30.0f);
+            rms.set (sr, 8.0f, 8.0f);   // vrai détecteur RMS (puissance moyennée ~8 ms)
         }
 
         void setParams (float amount01, float ratio_, float attackMs, float releaseMs)
@@ -198,8 +210,8 @@ namespace t2f::dsp
             for (int i = 0; i < n; ++i)
             {
                 float d = 0.0f;
-                for (int c = 0; c < numCh; ++c) d = std::max (d, std::abs (data[c][i]));
-                const float lvl = gainToDb (rms.process (d), -120.0f);
+                for (int c = 0; c < numCh; ++c) d = std::max (d, data[c][i] * data[c][i]);
+                const float lvl = 0.5f * gainToDb (rms.process (d), -240.0f);
                 const float gr = amount > 0.0f ? staticGr (lvl) : 0.0f;
 
                 if (gr > grFast) grFast = gr + aA * (grFast - gr);
@@ -387,7 +399,7 @@ namespace t2f::dsp
         void prepare (double sampleRate)
         {
             sr = sampleRate;
-            look = std::max (2, (int) std::round (sr * 0.0015));
+            look = std::max (2, (int) std::round (sr * 0.004));   // 4 ms : attaque douce, pas de distorsion dans les graves
             win = look + 1;
             for (auto& d : delay) d.assign ((size_t) look, 0.0f);
             minRing.assign ((size_t) win, 1.0f);

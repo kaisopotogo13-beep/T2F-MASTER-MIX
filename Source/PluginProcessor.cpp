@@ -49,7 +49,7 @@ juce::AudioProcessorParameter* T2FMasterMixProcessor::getBypassParameter() const
 //==============================================================================
 int T2FMasterMixProcessor::computeLatency (bool live, int osIndex) const
 {
-    int l = dsp::DeClickPlosive::latency + limiter.getLatency();
+    int l = declick.getLatency() + limiter.getLatency();
     if (! live) l += denoiser.getLatency() + spectralCleaner.getLatency() + pitch.getLatency();
     // latence du sur-échantillonnage
     juce::ignoreUnused (osIndex);

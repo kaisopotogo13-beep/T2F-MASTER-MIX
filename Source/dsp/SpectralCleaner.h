@@ -146,10 +146,11 @@ namespace t2f::dsp
             // temps de réverbération supposé : 0.3 à 1.4 s selon le réglage
             const float t60 = 0.3f + 1.1f * derev;
             const float decay = std::exp (-13.8155f * (float) lateDelay * frameSec / t60);
-            const float over = 0.6f + 1.8f * derev;                   // sur-soustraction
-            const float floorG = dbToGain (-6.0f - 18.0f * derev);    // plancher
+            const float over = 0.25f + 0.9f * derev;                  // soustraction douce
+            const float floorG = dbToGain (-2.0f - 10.0f * derev);    // plancher : jamais de « trou »
             const float aSm = std::exp (-frameSec / 0.012f);          // lissage de la puissance
-            const float gRelease = std::exp (-frameSec / 0.06f);
+            const float gRelease = std::exp (-frameSec / 0.15f);
+            const float gAttack  = std::exp (-frameSec / 0.02f);
             float derevSum = 0.0f;
 
             float* histNow = &s.hist[(size_t) s.histIdx * (size_t) bins];
@@ -172,15 +173,23 @@ namespace t2f::dsp
                     g = 1.0f - over * late / (p + 1.0e-12f);
                     g = std::max (floorG, g);
                 }
-                float& gd = s.gDerev[(size_t) k];
-                gd = g < gd ? g : g + gRelease * (gd - g);     // descente immédiate, remontée lissée
-                tmpG[(size_t) k] = gd;
+                env[(size_t) k] = g;   // gain brut (lissé ensuite en fréquence et dans le temps)
             }
             s.histIdx = (s.histIdx + 1) % (lateDelay + 1);
+            // lissage en fréquence (5 bins) puis dans le temps : supprime le « bruit musical »
+            for (int k = 0; k < bins; ++k)
+            {
+                float acc = 0.0f; int cnt = 0;
+                for (int d = -2; d <= 2; ++d) { const int kk = k + d; if (kk >= 0 && kk < bins) { acc += env[(size_t) kk]; ++cnt; } }
+                const float g = acc / (float) cnt;
+                float& gd = s.gDerev[(size_t) k];
+                gd = g + (g < gd ? gAttack : gRelease) * (gd - g);
+                tmpG[(size_t) k] = gd;
+            }
 
             // ---------- Resonance Remover
             const bool resOn = (rLow + rMid + rHigh) > 0.001f;
-            const float rA = std::exp (-frameSec / 0.004f), rR = std::exp (-frameSec / 0.08f);
+            const float rA = std::exp (-frameSec / 0.015f), rR = std::exp (-frameSec / 0.15f);
             float resSum = 0.0f;
             if (resOn)
             {
@@ -207,14 +216,18 @@ namespace t2f::dsp
                 if (resOn)
                 {
                     const float amt = rLow * wLow[(size_t) k] + rMid * wMid[(size_t) k] + rHigh * wHigh[(size_t) k];
-                    const float excess = s.lm[(size_t) k] - env[(size_t) k] - 3.0f;
-                    if (amt > 0.0f && excess > 0.0f && s.lm[(size_t) k] > -90.0f)
-                        target = dbToGain (-std::min (14.0f * amt, excess * (0.4f + 0.6f * amt)));
+                    const float excess = s.lm[(size_t) k] - env[(size_t) k] - 5.0f;
+                    if (amt > 0.0f && excess > 0.0f && s.lm[(size_t) k] > -80.0f)
+                        target = dbToGain (-std::min (7.0f * amt, excess * (0.25f + 0.35f * amt)));
                 }
                 float& gr = s.gRes[(size_t) k];
                 gr = target + (target < gr ? rA : rR) * (gr - target);
+            }
+            for (int k = 0; k < bins; ++k)
+            {
+                // gain de résonance lissé entre bins voisins (pas d'effet « métallique »)
+                const float gr = (s.gRes[(size_t) std::max (0, k - 1)] + 2.0f * s.gRes[(size_t) k] + s.gRes[(size_t) std::min (bins - 1, k + 1)]) * 0.25f;
                 resSum += 1.0f - gr;
-
                 const float g = tmpG[(size_t) k] * gr;
                 derevSum += 1.0f - tmpG[(size_t) k];
                 re (k) *= g; im (k) *= g;

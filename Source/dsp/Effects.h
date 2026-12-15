@@ -108,11 +108,11 @@ namespace t2f::dsp
             {
                 case 0: // Tube : courbe asymétrique (harmoniques paires), compensée
                 {
-                    const float k = 1.0f + 7.0f * d;
-                    const float bias = 0.12f + 0.18f * d;
+                    const float k = 1.0f + 4.0f * d;
+                    const float bias = 0.08f + 0.12f * d;
                     const float tb = std::tanh (bias);
                     const float y = (std::tanh (k * x + bias) - tb) / (k * (1.0f - tb * tb));
-                    return x + d * 1.4f * (y - x) * (1.0f + d);
+                    return x + d * (0.6f + 0.5f * d) * (y - x);
                 }
                 case 1: // Tape : saturation douce et symétrique
                 {

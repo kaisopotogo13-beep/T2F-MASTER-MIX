@@ -3,17 +3,37 @@
 
 namespace t2f::dsp
 {
-    // Supprime les clics de bouche (interpolation sur les pics isolés) et les
-    // plosives (P, B : souffle dans les graves) avec une bande basse dynamique.
+    // De-click & plosives, transparent quand il n'y a rien à corriger :
+    //  - séparation complémentaire (grave + reste = signal exact, aucune coloration)
+    //  - clics : impulsions très courtes dans les aigus (rapport enveloppe rapide /
+    //    enveloppe lente), réparées en atténuant seulement les aigus sur ~2,5 ms
+    //  - plosives (P, B) : brusque montée des graves, atténuées seulement à ce moment-là
     class DeClickPlosive
     {
     public:
-        static constexpr int latency = 64;
-
         void prepare (double sampleRate, int /*maxBlock*/)
         {
             sr = sampleRate;
-            for (auto& c : ch) { c.ring.assign (ringSize, 0.0f); c.lr.set (sr, 150.0); }
+            latency = std::max (32, (int) std::round (sr * 0.003));
+            ringSize = 1;
+            while (ringSize < latency * 4 + 64) ringSize <<= 1;
+            pre = (int) std::round (sr * 0.001);
+            post = (int) std::round (sr * 0.0015);
+            for (auto& c : ch)
+            {
+                c.low.assign ((size_t) ringSize, 0.0f);
+                c.high.assign ((size_t) ringSize, 0.0f);
+                c.clickGain.assign ((size_t) ringSize, 1.0f);
+                c.split.lowpass (sr, 2500.0, 0.7071);
+                c.lp.lowpass (sr, 150.0, 0.7071);
+                c.plDelayed.lowpass (sr, 150.0, 0.7071);
+            }
+            fastHi.set (sr, 0.05f, 0.4f);
+            slowHi.set (sr, 6.0f, 25.0f);
+            fastLo.set (sr, 1.0f, 30.0f);
+            slowLo.set (sr, 40.0f, 120.0f);
+            hiEnvForPlosive.set (sr, 2.0f, 60.0f);
+            lastPF = -1.0f;
             reset();
         }
 
@@ -21,22 +41,36 @@ namespace t2f::dsp
         {
             for (auto& c : ch)
             {
-                std::fill (c.ring.begin(), c.ring.end(), 0.0f);
-                c.lr.reset(); c.lowEnv.reset(); c.highEnv.reset(); c.gain = 1.0f;
-                c.p1 = c.p2 = 0.0f; c.resAvg = 1.0e-3f; c.clickStart = -1; c.clickEnd = -1;
+                std::fill (c.low.begin(), c.low.end(), 0.0f);
+                std::fill (c.high.begin(), c.high.end(), 0.0f);
+                std::fill (c.clickGain.begin(), c.clickGain.end(), 1.0f);
+                c.split.reset(); c.lp.reset(); c.plDelayed.reset();
             }
-            t = 0;
+            gainRing.fill (1.0f);
+            fastHi.reset(); slowHi.reset(); fastLo.reset(); slowLo.reset(); hiEnvForPlosive.reset();
+            t = 0; plosiveGain = 1.0f; holdUntil = -1;
         }
+
+        int getLatency() const noexcept { return latency; }
 
         void setParams (bool enabled, float clickSens01, float plosiveSens01, float plosiveFreq)
         {
             on = enabled;
-            clickThr = 14.0f - 10.0f * clickSens01;
-            plosiveRatio = 7.0f - 5.0f * plosiveSens01;
-            plosiveActive = plosiveSens01 > 0.001f;
-            if (std::abs (plosiveFreq - lastPF) > 0.5f) { for (auto& c : ch) c.lr.retune (sr, plosiveFreq); lastPF = plosiveFreq; }
-            for (auto& c : ch) { c.lowEnv.set (sr, 0.5f, 45.0f); c.highEnv.set (sr, 2.0f, 60.0f); }
-            gA = timeCoef (sr, 0.4f); gR = timeCoef (sr, 50.0f);
+            clickOn = clickSens01 > 0.001f;
+            plosiveOn = plosiveSens01 > 0.001f;
+            // seuil des clics : 26 dB (prudent) à 14 dB (sensible) au-dessus du niveau des aigus
+            clickRatio = dbToGain (26.0f - 12.0f * clickSens01);
+            // plosives : montée soudaine des graves (6 à 12 dB) qui dominent les aigus
+            onsetRatio = dbToGain (12.0f - 6.0f * plosiveSens01);
+            dominance = dbToGain (18.0f - 8.0f * plosiveSens01);
+            maxPlosiveCut = dbToGain (-4.0f - 8.0f * plosiveSens01);
+            if (std::abs (plosiveFreq - lastPF) > 0.5f)
+            {
+                lastPF = plosiveFreq;
+                for (auto& c : ch) { Biquad b; b.lowpass (sr, plosiveFreq, 0.7071);
+                    for (auto* d : { &c.lp, &c.plDelayed }) { d->b0 = b.b0; d->b1 = b.b1; d->b2 = b.b2; d->a1 = b.a1; d->a2 = b.a2; } }
+            }
+            gA = timeCoef (sr, 2.0f); gR = timeCoef (sr, 60.0f);
         }
 
         void process (float* const* data, int numCh, int n) noexcept
@@ -45,59 +79,71 @@ namespace t2f::dsp
             float maxRed = 0.0f;
             for (int i = 0; i < n; ++i)
             {
+                const int w = (int) (t & (ringSize - 1));
+                float hiPk = 0.0f, loPk = 0.0f;
                 for (int c = 0; c < numCh; ++c)
                 {
                     auto& s = ch[(size_t) c];
-                    float x = data[c][i];
-
-                    // --- Plosives : réduction dynamique de la bande grave
-                    if (on && plosiveActive)
-                    {
-                        float lo, hi;
-                        s.lr.process (x, lo, hi);
-                        const float le = s.lowEnv.process (std::abs (lo));
-                        const float he = s.highEnv.process (std::abs (hi));
-                        float target = 1.0f;
-                        if (le > 0.01f)
-                        {
-                            const float ratio = le / (he + 1.0e-4f);
-                            if (ratio > plosiveRatio) target = std::max (0.06f, plosiveRatio / ratio);
-                        }
-                        s.gain = target + (target < s.gain ? gA : gR) * (s.gain - target);
-                        x = lo * s.gain + hi;
-                        maxRed = std::max (maxRed, 1.0f - s.gain);
-                    }
-
-                    // --- Clics : détection par erreur de prédiction
-                    const int pos = (int) (t & (ringSize - 1));
-                    s.ring[(size_t) pos] = x;
-                    if (on)
-                    {
-                        const float e = std::abs (x - (2.0f * s.p1 - s.p2));
-                        if (e > clickThr * s.resAvg && std::abs (x) > 2.0e-3f && s.clickStart < 0)
-                        {
-                            s.clickStart = t - 2; s.clickEnd = t + 6;
-                        }
-                        else if (s.clickStart >= 0 && e > clickThr * s.resAvg && t <= s.clickEnd)
-                        {
-                            s.clickEnd = std::min (s.clickStart + 32, t + 6);
-                        }
-                        else
-                        {
-                            s.resAvg = 0.9985f * s.resAvg + 0.0015f * std::max (e, 1.0e-5f);
-                        }
-
-                        if (s.clickStart >= 0 && t >= s.clickEnd + 2)
-                        {
-                            repair (s);
-                            ++clicksRepaired;
-                            s.clickStart = s.clickEnd = -1;
-                        }
-                    }
-                    s.p2 = s.p1; s.p1 = x;
-
-                    data[c][i] = s.ring[(size_t) ((t - latency) & (ringSize - 1))];
+                    const float x = data[c][i];
+                    const float lo = s.split.process (x);
+                    const float hi = x - lo;                   // reconstruction exacte : lo + hi = x
+                    s.low[(size_t) w] = lo;
+                    s.high[(size_t) w] = hi;
+                    s.clickGain[(size_t) w] = 1.0f;
+                    hiPk = std::max (hiPk, std::abs (hi));
+                    const float pl = s.lp.process (x);
+                    loPk = std::max (loPk, std::abs (pl));
                 }
+
+                if (on && clickOn)
+                {
+                    const float f = fastHi.process (hiPk), sl = slowHi.process (hiPk);
+                    if (f > clickRatio * (sl + 1.0e-5f) && f > 2.0e-3f && t > holdUntil)
+                    {
+                        // atténuation des aigus autour de l'impulsion (fenêtre en cosinus)
+                        const int len = pre + post;
+                        for (int k = 0; k < len; ++k)
+                        {
+                            const float u = (float) k / (float) (len - 1);
+                            const float g = 1.0f - 0.92f * (float) std::sin (pi * u);
+                            const int idx = (int) ((t - pre + k) & (ringSize - 1));
+                            for (int c = 0; c < numCh; ++c)
+                            {
+                                auto& v = ch[(size_t) c].clickGain[(size_t) idx];
+                                v = std::min (v, g);
+                            }
+                        }
+                        holdUntil = t + post;
+                        ++clicksRepaired;
+                    }
+                }
+
+                // plosives
+                float target = 1.0f;
+                if (on && plosiveOn)
+                {
+                    const float fl = fastLo.process (loPk), sl = slowLo.process (loPk);
+                    const float he = hiEnvForPlosive.process (hiPk);
+                    if (fl > 0.02f && fl > onsetRatio * sl && fl > dominance * (he + 1.0e-4f))
+                        target = std::max (maxPlosiveCut, (onsetRatio * sl) / fl);
+                }
+                plosiveGain = target + (target < plosiveGain ? gA : gR) * (plosiveGain - target);
+                maxRed = std::max (maxRed, 1.0f - plosiveGain);
+
+                // sortie retardée : grave (avec réduction des plosives) + aigus (avec réparation des clics)
+                const int r = (int) ((t - latency) & (ringSize - 1));
+                const float pg = gainRing[(size_t) ((t - latency) & 4095)];
+                for (int c = 0; c < numCh; ++c)
+                {
+                    auto& s = ch[(size_t) c];
+                    const float lo = s.low[(size_t) r], hi = s.high[(size_t) r];
+                    float y = lo + hi * s.clickGain[(size_t) r];
+                    // seule la bande très grave est atténuée, avec le même retard que le signal
+                    const float bass = s.plDelayed.process (y);
+                    y = y - bass + bass * pg;
+                    data[c][i] = y;
+                }
+                gainRing[(size_t) (t & 4095)] = plosiveGain;
                 ++t;
             }
             plosiveReduction = maxRed;
@@ -107,37 +153,20 @@ namespace t2f::dsp
         int clicksRepaired = 0;
 
     private:
-        static constexpr int ringSize = 256;
-
         struct Chan
         {
-            std::vector<float> ring;
-            LR4 lr;
-            Envelope lowEnv, highEnv;
-            float gain = 1.0f, p1 = 0, p2 = 0, resAvg = 1.0e-3f;
-            long long clickStart = -1, clickEnd = -1;
+            std::vector<float> low, high, clickGain;
+            Biquad split, lp, plDelayed;
         };
 
-        void repair (Chan& s) noexcept
-        {
-            auto at = [&] (long long abs) -> float& { return s.ring[(size_t) (abs & (ringSize - 1))]; };
-            const long long a = s.clickStart - 1, b = s.clickEnd + 1;
-            const float y0 = at (a), y1 = at (b);
-            const float span = (float) (b - a);
-            const float m0 = (at (a) - at (a - 1)) * span;
-            const float m1 = (at (b + 1) - at (b)) * span;
-            for (long long k = a + 1; k < b; ++k)
-            {
-                const float u = (float) (k - a) / span, u2 = u * u, u3 = u2 * u;
-                at (k) = (2 * u3 - 3 * u2 + 1) * y0 + (u3 - 2 * u2 + u) * m0
-                       + (-2 * u3 + 3 * u2) * y1 + (u3 - u2) * m1;
-            }
-        }
-
         double sr = 48000.0;
+        int latency = 144, ringSize = 1024, pre = 48, post = 72;
+        long long t = 0, holdUntil = -1;
         std::array<Chan, 2> ch;
-        long long t = 0;
-        bool on = true, plosiveActive = true;
-        float clickThr = 8.0f, plosiveRatio = 4.0f, gA = 0, gR = 0, lastPF = -1.0f;
+        std::array<float, 4096> gainRing {};
+        Envelope fastHi, slowHi, fastLo, slowLo, hiEnvForPlosive;
+        bool on = true, clickOn = true, plosiveOn = true;
+        float clickRatio = 10.0f, onsetRatio = 2.0f, dominance = 4.0f, maxPlosiveCut = 0.3f;
+        float plosiveGain = 1.0f, gA = 0.0f, gR = 0.0f, lastPF = -1.0f;
     };
 }

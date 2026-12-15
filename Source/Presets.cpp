@@ -14,24 +14,24 @@ namespace
             { "Essentiels", "Lead Vocal - Pure Clarity & Lush Depth", {} },
 
             { "Rap & Hip-Hop", "Rap Vocal - Punch & Presence",
-              { { pid::voiceProfile, 3 }, { pid::dnAmount, 45 }, { pid::deessAmount, 50 }, { pid::clarity, 65 },
-                { pid::satMode, 0 }, { pid::satDrive, 35 }, { pid::reverbMix, 8 }, { pid::spaceDelay, 22 },
-                { pid::compAmount, 55 }, { pid::compRatio, 4.5f }, { pid::compAttack, 6 }, { pid::compRelease, 160 },
-                { pid::deq2Gain, -1.5f }, { pid::deq3Gain, 3.0f }, { pid::air, 40 }, { pid::limDrive, 5 } } },
+              { { pid::voiceProfile, 3 }, { pid::deessAmount, 50 }, { pid::clarity, 55 },
+                { pid::satMode, 0 }, { pid::satDrive, 28 }, { pid::reverbMix, 8 }, { pid::spaceDelay, 22 },
+                { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compAttack, 6 }, { pid::compRelease, 160 },
+                { pid::deq2Gain, -1.5f }, { pid::deq3Gain, 3 }, { pid::air, 40 }, { pid::limDrive, 3 } } },
 
             { "Parole & Réparation", "Podcast / Speech - Broadcast Clean",
               { { pid::voiceProfile, 2 }, { pid::dnAmount, 80 }, { pid::drvAmount, 45 }, { pid::deessAmount, 45 },
-                { pid::clarity, 70 }, { pid::satDrive, 10 }, { pid::reverbMix, 0 }, { pid::spaceDelay, 0 },
-                { pid::compAmount, 60 }, { pid::compRatio, 3.5f }, { pid::air, 20 }, { pid::limDrive, 4 } } },
+                { pid::clarity, 55 }, { pid::satDrive, 10 }, { pid::reverbMix, 0 }, { pid::spaceDelay, 0 },
+                { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::air, 20 }, { pid::limDrive, 3 } } },
 
             { "R&B, Pop & Chant", "Female Pop - Air & Shine",
-              { { pid::voiceProfile, 1 }, { pid::deessFreq, 7800 }, { pid::deessAmount, 50 }, { pid::clarity, 60 },
-                { pid::air, 70 }, { pid::deq3Gain, 3.5f }, { pid::reverbMix, 24 }, { pid::spaceSize, 60 },
+              { { pid::voiceProfile, 1 }, { pid::deessFreq, 7800 }, { pid::deessAmount, 50 }, { pid::clarity, 55 },
+                { pid::air, 45 }, { pid::deq3Gain, 3.5f }, { pid::reverbMix, 24 }, { pid::spaceSize, 60 },
                 { pid::satMode, 2 }, { pid::satDrive, 20 }, { pid::compAmount, 45 } } },
 
             { "R&B, Pop & Chant", "Male R&B - Warm Tube",
-              { { pid::voiceProfile, 0 }, { pid::satMode, 0 }, { pid::satDrive, 45 }, { pid::clarity, 50 },
-                { pid::deq1Gain, 2.0f }, { pid::deq1Freq, 220 }, { pid::reverbMix, 22 }, { pid::spaceDelay, 18 },
+              { { pid::voiceProfile, 0 }, { pid::satMode, 0 }, { pid::satDrive, 28 }, { pid::clarity, 50 },
+                { pid::deq1Gain, 2 }, { pid::deq1Freq, 220 }, { pid::reverbMix, 22 }, { pid::spaceDelay, 18 },
                 { pid::compAmount, 45 }, { pid::compRelease, 400 }, { pid::air, 30 } } },
 
             { "Créatif", "Cinematic Voice - Wide Space",
@@ -41,121 +41,121 @@ namespace
 
             { "Rap & Hip-Hop", "Auto-Tune Hard (Trap)",
               { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 100 }, { pid::reverbMix, 15 },
-                { pid::spaceDelay, 25 }, { pid::satDrive, 30 }, { pid::compAmount, 55 }, { pid::air, 45 } } },
+                { pid::spaceDelay, 25 }, { pid::satDrive, 28 }, { pid::compAmount, 45 }, { pid::air, 45 } } },
 
             { "Essentiels", "Auto-Tune Natural",
               { { pid::tuneScale, 1 }, { pid::tuneAmount, 45 } } },
 
             { "Parole & Réparation", "Noisy Room Rescue",
               { { pid::dnAmount, 95 }, { pid::heavyCleanse, 1 }, { pid::drvAmount, 70 }, { pid::drvDamp, 65 },
-                { pid::resLow, 55 }, { pid::resMid, 40 }, { pid::clarity, 70 }, { pid::reverbMix, 10 } } },
+                { pid::resLow, 30 }, { pid::resMid, 25 }, { pid::clarity, 55 }, { pid::reverbMix, 10 } } },
 
             { "Essentiels", "Doubled Chorus Hook",
               { { pid::dblVoices, 4 }, { pid::dblSpread, 85 }, { pid::dblDetune, 14 }, { pid::reverbMix, 26 },
                 { pid::spaceWidth, 90 }, { pid::compAmount, 45 }, { pid::air, 45 } } },
 
             { "Essentiels", "Clean Natural (Light Touch)",
-              { { pid::dnAmount, 30 }, { pid::drvAmount, 0 }, { pid::deessAmount, 25 }, { pid::resLow, 15 },
+              { { pid::deessAmount, 25 }, { pid::resLow, 15 },
                 { pid::resMid, 10 }, { pid::resHigh, 20 }, { pid::clarity, 35 }, { pid::satDrive, 10 },
                 { pid::reverbMix, 10 }, { pid::compAmount, 25 }, { pid::air, 20 }, { pid::limDrive, 1 } } },
             // ---------- Rap & Hip-Hop
             { "Rap & Hip-Hop", "Drill - Dark & Aggressive",
-              { { pid::voiceProfile, 3 }, { pid::dnAmount, 50 }, { pid::deessAmount, 55 }, { pid::clarity, 70 },
-                { pid::resLow, 45 }, { pid::satMode, 0 }, { pid::satDrive, 40 },
-                { pid::compAmount, 62 }, { pid::compRatio, 5.0f }, { pid::compAttack, 4 }, { pid::compRelease, 120 },
-                { pid::deq1Freq, 300 }, { pid::deq1Gain, -2.0f }, { pid::deq2Freq, 2600 }, { pid::deq2Gain, 2.0f },
-                { pid::air, 35 }, { pid::reverbMix, 6 }, { pid::spaceSize, 30 }, { pid::spaceDelay, 20 }, { pid::limDrive, 6 } } },
+              { { pid::voiceProfile, 3 }, { pid::deessAmount, 50 }, { pid::clarity, 55 },
+                { pid::resLow, 30 }, { pid::satMode, 0 }, { pid::satDrive, 28 },
+                { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compAttack, 4 }, { pid::compRelease, 120 },
+                { pid::deq1Freq, 300 }, { pid::deq1Gain, -2.0f }, { pid::deq2Freq, 2600 }, { pid::deq2Gain, 2 },
+                { pid::air, 35 }, { pid::reverbMix, 6 }, { pid::spaceSize, 30 }, { pid::spaceDelay, 20 }, { pid::limDrive, 3 } } },
 
             { "Rap & Hip-Hop", "Drill - Melodic Auto-Tune",
-              { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 85 }, { pid::clarity, 65 },
-                { pid::satDrive, 35 }, { pid::compAmount, 58 }, { pid::compRatio, 4.5f }, { pid::compAttack, 5 },
+              { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 85 }, { pid::clarity, 55 },
+                { pid::satDrive, 28 }, { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compAttack, 5 },
                 { pid::deq1Freq, 280 }, { pid::deq1Gain, -2.0f }, { pid::air, 45 },
-                { pid::reverbMix, 14 }, { pid::spaceSize, 45 }, { pid::spaceDelay, 28 }, { pid::limDrive, 6 } } },
+                { pid::reverbMix, 14 }, { pid::spaceSize, 45 }, { pid::spaceDelay, 28 }, { pid::limDrive, 3 } } },
 
             { "Rap & Hip-Hop", "Trap - Melodic Auto-Tune",
               { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 75 }, { pid::dblVoices, 2 },
-                { pid::dblSpread, 70 }, { pid::dblDetune, 8 }, { pid::satDrive, 25 }, { pid::compAmount, 55 },
-                { pid::air, 50 }, { pid::deq3Gain, 3.0f }, { pid::reverbMix, 20 }, { pid::spaceSize, 55 },
-                { pid::spaceDelay, 25 }, { pid::limDrive, 5 } } },
+                { pid::dblSpread, 70 }, { pid::dblDetune, 8 }, { pid::satDrive, 25 }, { pid::compAmount, 45 },
+                { pid::air, 45 }, { pid::deq3Gain, 3 }, { pid::reverbMix, 20 }, { pid::spaceSize, 55 },
+                { pid::spaceDelay, 25 }, { pid::limDrive, 3 } } },
 
             { "Rap & Hip-Hop", "Boom Bap - Old School Warm",
-              { { pid::voiceProfile, 3 }, { pid::satMode, 1 }, { pid::satDrive, 45 }, { pid::clarity, 55 },
-                { pid::compAmount, 52 }, { pid::compRatio, 4.0f }, { pid::compAttack, 10 }, { pid::compRelease, 220 },
+              { { pid::voiceProfile, 3 }, { pid::satMode, 1 }, { pid::satDrive, 28 }, { pid::clarity, 55 },
+                { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compAttack, 10 }, { pid::compRelease, 220 },
                 { pid::deq1Freq, 180 }, { pid::deq1Gain, 1.5f }, { pid::deq3Gain, -1.0f }, { pid::air, 15 },
-                { pid::reverbMix, 10 }, { pid::spaceSize, 30 }, { pid::spaceDelay, 0 }, { pid::limDrive, 4 } } },
+                { pid::reverbMix, 10 }, { pid::spaceSize, 30 }, { pid::spaceDelay, 0 }, { pid::limDrive, 3 } } },
 
             { "Rap & Hip-Hop", "Rap FR - Voix Devant",
-              { { pid::voiceProfile, 3 }, { pid::dnAmount, 50 }, { pid::deessAmount, 55 }, { pid::clarity, 72 },
-                { pid::satDrive, 30 }, { pid::compAmount, 60 }, { pid::compRatio, 4.5f }, { pid::compAttack, 6 },
+              { { pid::voiceProfile, 3 }, { pid::deessAmount, 50 }, { pid::clarity, 55 },
+                { pid::satDrive, 28 }, { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compAttack, 6 },
                 { pid::compRelease, 150 }, { pid::deq2Freq, 3000 }, { pid::deq2Gain, 2.5f }, { pid::air, 40 },
-                { pid::reverbMix, 5 }, { pid::spaceDelay, 12 }, { pid::limDrive, 6 } } },
+                { pid::reverbMix, 5 }, { pid::spaceDelay, 12 }, { pid::limDrive, 3 } } },
 
             { "Rap & Hip-Hop", "Adlibs - Wide & Delayed",
               { { pid::voiceProfile, 3 }, { pid::dblVoices, 2 }, { pid::dblSpread, 100 }, { pid::dblDetune, 10 },
                 { pid::spaceWidth, 100 }, { pid::spaceDelay, 40 }, { pid::reverbMix, 25 }, { pid::spaceSize, 50 },
-                { pid::deq1Freq, 250 }, { pid::deq1Gain, -4.0f }, { pid::compAmount, 50 }, { pid::air, 45 } } },
+                { pid::deq1Freq, 250 }, { pid::deq1Gain, -4.0f }, { pid::compAmount, 45 }, { pid::air, 45 } } },
 
             // ---------- Rap FR
             { "Rap FR", "Rap FR - Drill Sombre",
-              { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 40 }, { pid::deessAmount, 55 },
-                { pid::clarity, 68 }, { pid::satMode, 0 }, { pid::satDrive, 40 },
-                { pid::compAmount, 62 }, { pid::compRatio, 5.0f }, { pid::compAttack, 4 }, { pid::compRelease, 120 },
+              { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 40 }, { pid::deessAmount, 50 },
+                { pid::clarity, 55 }, { pid::satMode, 0 }, { pid::satDrive, 28 },
+                { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compAttack, 4 }, { pid::compRelease, 120 },
                 { pid::deq1Freq, 300 }, { pid::deq1Gain, -2.0f }, { pid::deq2Freq, 2800 }, { pid::deq2Gain, 2.5f },
-                { pid::air, 30 }, { pid::reverbMix, 5 }, { pid::spaceSize, 25 }, { pid::spaceDelay, 18 }, { pid::limDrive, 6 } } },
+                { pid::air, 30 }, { pid::reverbMix, 5 }, { pid::spaceSize, 25 }, { pid::spaceDelay, 18 }, { pid::limDrive, 3 } } },
 
             { "Rap FR", "Rap FR - Afro Mélodique",
               { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 80 }, { pid::dblVoices, 2 },
                 { pid::dblSpread, 75 }, { pid::dblDetune, 7 }, { pid::satMode, 2 }, { pid::satDrive, 25 },
-                { pid::compAmount, 50 }, { pid::air, 55 }, { pid::deq3Gain, 3.0f }, { pid::reverbMix, 22 },
-                { pid::spaceSize, 50 }, { pid::spaceDelay, 26 }, { pid::spaceWidth, 85 }, { pid::limDrive, 5 } } },
+                { pid::compAmount, 45 }, { pid::air, 45 }, { pid::deq3Gain, 3 }, { pid::reverbMix, 22 },
+                { pid::spaceSize, 50 }, { pid::spaceDelay, 26 }, { pid::spaceWidth, 85 }, { pid::limDrive, 3 } } },
 
             { "Rap FR", "Rap FR - Marseille Auto-Tune",
               { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 100 }, { pid::dblVoices, 1 },
-                { pid::dblSpread, 60 }, { pid::satMode, 0 }, { pid::satDrive, 25 }, { pid::compAmount, 58 },
-                { pid::compRatio, 4.5f }, { pid::air, 60 }, { pid::deq1Freq, 250 }, { pid::deq1Gain, -2.0f },
-                { pid::deq3Gain, 3.5f }, { pid::reverbMix, 18 }, { pid::spaceSize, 45 }, { pid::spaceDelay, 35 }, { pid::limDrive, 6 } } },
+                { pid::dblSpread, 60 }, { pid::satMode, 0 }, { pid::satDrive, 25 }, { pid::compAmount, 45 },
+                { pid::compRatio, 3.5f }, { pid::air, 45 }, { pid::deq1Freq, 250 }, { pid::deq1Gain, -2.0f },
+                { pid::deq3Gain, 3.5f }, { pid::reverbMix, 18 }, { pid::spaceSize, 45 }, { pid::spaceDelay, 35 }, { pid::limDrive, 3 } } },
 
             { "Rap FR", "Rap FR - Mélodique Street",
               { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 70 }, { pid::dblVoices, 1 },
-                { pid::dblSpread, 55 }, { pid::satDrive, 30 }, { pid::compAmount, 58 }, { pid::compRatio, 4.5f },
-                { pid::air, 45 }, { pid::reverbMix, 15 }, { pid::spaceDelay, 25 }, { pid::limDrive, 6 } } },
+                { pid::dblSpread, 55 }, { pid::satDrive, 28 }, { pid::compAmount, 45 }, { pid::compRatio, 3.5f },
+                { pid::air, 45 }, { pid::reverbMix, 15 }, { pid::spaceDelay, 25 }, { pid::limDrive, 3 } } },
 
             { "Rap FR", "Drill FR - Grave & Lente",
               { { pid::voiceProfile, 3 }, { pid::formant, -1.5f }, { pid::tuneScale, 1 }, { pid::tuneAmount, 50 },
-                { pid::satMode, 0 }, { pid::satDrive, 45 }, { pid::compAmount, 62 }, { pid::compRatio, 5.0f },
+                { pid::satMode, 0 }, { pid::satDrive, 28 }, { pid::compAmount, 45 }, { pid::compRatio, 3.5f },
                 { pid::deq1Freq, 150 }, { pid::deq1Gain, 1.5f }, { pid::air, 25 }, { pid::reverbMix, 8 },
-                { pid::spaceDelay, 22 }, { pid::limDrive, 6 } } },
+                { pid::spaceDelay, 22 }, { pid::limDrive, 3 } } },
 
             { "Rap FR", "Rap FR - Sombre & Intime",
-              { { pid::voiceProfile, 3 }, { pid::clarity, 55 }, { pid::satMode, 1 }, { pid::satDrive, 35 },
-                { pid::compAmount, 50 }, { pid::compRatio, 3.5f }, { pid::compRelease, 300 }, { pid::air, 20 },
+              { { pid::voiceProfile, 3 }, { pid::clarity, 55 }, { pid::satMode, 1 }, { pid::satDrive, 28 },
+                { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compRelease, 300 }, { pid::air, 20 },
                 { pid::deq3Gain, -1.0f }, { pid::reverbMix, 20 }, { pid::spaceSize, 40 }, { pid::spaceDelay, 10 } } },
 
             { "Rap FR", "Cloud Rap - Planant",
               { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 80 }, { pid::dblVoices, 2 },
                 { pid::dblSpread, 90 }, { pid::dblDetune, 12 }, { pid::satMode, 2 }, { pid::satDrive, 20 },
-                { pid::air, 50 }, { pid::reverbMix, 45 }, { pid::spaceSize, 85 }, { pid::spaceDelay, 40 }, { pid::spaceWidth, 100 } } },
+                { pid::air, 45 }, { pid::reverbMix, 45 }, { pid::spaceSize, 85 }, { pid::spaceDelay, 40 }, { pid::spaceWidth, 100 } } },
 
             // ---------- Afro & Dancehall
             { "Afro & Dancehall", "Afrobeats - Silky Lead",
-              { { pid::tuneScale, 1 }, { pid::tuneAmount, 55 }, { pid::satMode, 2 }, { pid::satDrive, 30 },
-                { pid::clarity, 60 }, { pid::compAmount, 45 }, { pid::compRelease, 300 }, { pid::air, 45 },
+              { { pid::tuneScale, 1 }, { pid::tuneAmount, 55 }, { pid::satMode, 2 }, { pid::satDrive, 28 },
+                { pid::clarity, 55 }, { pid::compAmount, 45 }, { pid::compRelease, 300 }, { pid::air, 45 },
                 { pid::reverbMix, 25 }, { pid::spaceSize, 55 }, { pid::spaceDelay, 22 }, { pid::spaceWidth, 80 } } },
 
             { "Afro & Dancehall", "Afro Trap - Bounce",
               { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 65 }, { pid::dblVoices, 1 },
-                { pid::dblSpread, 60 }, { pid::satDrive, 30 }, { pid::compAmount, 55 }, { pid::compRatio, 4.0f },
-                { pid::air, 40 }, { pid::reverbMix, 15 }, { pid::spaceDelay, 30 }, { pid::limDrive, 5 } } },
+                { pid::dblSpread, 60 }, { pid::satDrive, 28 }, { pid::compAmount, 45 }, { pid::compRatio, 3.5f },
+                { pid::air, 40 }, { pid::reverbMix, 15 }, { pid::spaceDelay, 30 }, { pid::limDrive, 3 } } },
 
             { "Afro & Dancehall", "Dancehall - Bright & Punchy",
-              { { pid::voiceProfile, 3 }, { pid::satMode, 0 }, { pid::satDrive, 30 }, { pid::clarity, 65 },
-                { pid::compAmount, 60 }, { pid::compRatio, 5.0f }, { pid::compAttack, 5 }, { pid::air, 55 },
-                { pid::deq3Gain, 3.0f }, { pid::reverbMix, 12 }, { pid::spaceDelay, 25 }, { pid::limDrive, 6 } } },
+              { { pid::voiceProfile, 3 }, { pid::satMode, 0 }, { pid::satDrive, 28 }, { pid::clarity, 55 },
+                { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::compAttack, 5 }, { pid::air, 45 },
+                { pid::deq3Gain, 3 }, { pid::reverbMix, 12 }, { pid::spaceDelay, 25 }, { pid::limDrive, 3 } } },
 
             // ---------- R&B, Pop & Chant
             { "R&B, Pop & Chant", "R&B - Silky Harmonies",
               { { pid::voiceProfile, 1 }, { pid::dblVoices, 2 }, { pid::dblSpread, 80 }, { pid::dblDetune, 6 },
-                { pid::satMode, 2 }, { pid::satDrive, 20 }, { pid::compAmount, 45 }, { pid::air, 50 },
+                { pid::satMode, 2 }, { pid::satDrive, 20 }, { pid::compAmount, 45 }, { pid::air, 45 },
                 { pid::reverbMix, 30 }, { pid::spaceSize, 65 }, { pid::spaceDelay, 15 }, { pid::spaceWidth, 85 } } },
 
             { "R&B, Pop & Chant", "Ballad - Big Hall",
@@ -164,18 +164,18 @@ namespace
                 { pid::satMode, 2 }, { pid::satDrive, 15 } } },
 
             { "R&B, Pop & Chant", "Backing Vocals - Soft & Wide",
-              { { pid::deessAmount, 60 }, { pid::compAmount, 55 }, { pid::deq1Freq, 300 }, { pid::deq1Gain, -3.0f },
+              { { pid::deessAmount, 50 }, { pid::compAmount, 45 }, { pid::deq1Freq, 300 }, { pid::deq1Gain, -3.0f },
                 { pid::air, 40 }, { pid::dblVoices, 2 }, { pid::dblSpread, 95 }, { pid::spaceWidth, 100 },
                 { pid::reverbMix, 30 }, { pid::spaceSize, 60 }, { pid::limDrive, 2 } } },
 
             { "R&B, Pop & Chant", "Gospel / Soul - Live Warmth",
-              { { pid::satMode, 0 }, { pid::satDrive, 30 }, { pid::compAmount, 45 }, { pid::compRelease, 350 },
+              { { pid::satMode, 0 }, { pid::satDrive, 28 }, { pid::compAmount, 45 }, { pid::compRelease, 350 },
                 { pid::clarity, 55 }, { pid::air, 35 }, { pid::reverbMix, 28 }, { pid::spaceSize, 75 }, { pid::spaceDelay, 10 } } },
 
             // ---------- Créatif
             { "Créatif", "Chiptune - 8-Bit Robot",
-              { { pid::tuneScale, 1 }, { pid::tuneAmount, 100 }, { pid::formant, 3.0f }, { pid::satMode, 1 },
-                { pid::satDrive, 60 }, { pid::clarity, 60 }, { pid::compAmount, 55 }, { pid::reverbMix, 10 },
+              { { pid::tuneScale, 1 }, { pid::tuneAmount, 100 }, { pid::formant, 3 }, { pid::satMode, 1 },
+                { pid::satDrive, 60 }, { pid::clarity, 55 }, { pid::compAmount, 55 }, { pid::reverbMix, 10 },
                 { pid::spaceSize, 20 }, { pid::spaceDelay, 35 }, { pid::air, 30 } } },
 
             { "Créatif", "Monster Voice (Formant -)",
@@ -183,29 +183,29 @@ namespace
                 { pid::reverbMix, 20 }, { pid::spaceSize, 60 } } },
 
             { "Créatif", "Chipmunk Voice (Formant +)",
-              { { pid::formant, 7.0f }, { pid::compAmount, 40 }, { pid::air, 30 }, { pid::reverbMix, 12 } } },
+              { { pid::formant, 7 }, { pid::compAmount, 40 }, { pid::air, 30 }, { pid::reverbMix, 12 } } },
 
             { "Créatif", "Dream Space - Ethereal",
               { { pid::dblVoices, 3 }, { pid::dblSpread, 100 }, { pid::dblDetune, 18 }, { pid::reverbMix, 55 },
-                { pid::spaceSize, 100 }, { pid::spaceDelay, 45 }, { pid::spaceWidth, 100 }, { pid::air, 60 } } },
+                { pid::spaceSize, 100 }, { pid::spaceDelay, 45 }, { pid::spaceWidth, 100 }, { pid::air, 45 } } },
 
             // ---------- Parole & Réparation
             { "Parole & Réparation", "Voice-Over - Deep Radio",
-              { { pid::voiceProfile, 2 }, { pid::dnAmount, 70 }, { pid::clarity, 60 }, { pid::satMode, 0 },
-                { pid::satDrive, 25 }, { pid::compAmount, 65 }, { pid::compRatio, 4.0f }, { pid::deq1Freq, 120 },
-                { pid::deq1Gain, 2.0f }, { pid::reverbMix, 0 }, { pid::spaceDelay, 0 }, { pid::limDrive, 5 } } },
+              { { pid::voiceProfile, 2 }, { pid::dnAmount, 70 }, { pid::clarity, 55 }, { pid::satMode, 0 },
+                { pid::satDrive, 25 }, { pid::compAmount, 45 }, { pid::compRatio, 3.5f }, { pid::deq1Freq, 120 },
+                { pid::deq1Gain, 2 }, { pid::reverbMix, 0 }, { pid::spaceDelay, 0 }, { pid::limDrive, 3 } } },
 
             { "Parole & Réparation", "Phone Recording Rescue",
-              { { pid::dnAmount, 90 }, { pid::heavyCleanse, 1 }, { pid::drvAmount, 50 }, { pid::resLow, 50 },
-                { pid::resMid, 45 }, { pid::resHigh, 50 }, { pid::clarity, 75 }, { pid::air, 50 },
+              { { pid::dnAmount, 90 }, { pid::heavyCleanse, 1 }, { pid::drvAmount, 50 }, { pid::resLow, 30 },
+                { pid::resMid, 25 }, { pid::resHigh, 30 }, { pid::clarity, 55 }, { pid::air, 45 },
                 { pid::reverbMix, 8 }, { pid::spaceDelay, 0 } } },
 
             { "Parole & Réparation", "Whisper / ASMR",
-              { { pid::voiceProfile, 2 }, { pid::dnAmount, 85 }, { pid::deessAmount, 70 }, { pid::declickSens, 70 },
-                { pid::compAmount, 60 }, { pid::air, 45 }, { pid::reverbMix, 8 }, { pid::spaceDelay, 0 } } },
+              { { pid::voiceProfile, 2 }, { pid::dnAmount, 85 }, { pid::deessAmount, 50 }, { pid::declickSens, 70 },
+                { pid::compAmount, 45 }, { pid::air, 45 }, { pid::reverbMix, 8 }, { pid::spaceDelay, 0 } } },
 
             { "Parole & Réparation", "Live Stage Vocal",
-              { { pid::dnAmount, 40 }, { pid::clarity, 55 }, { pid::compAmount, 50 }, { pid::reverbMix, 18 },
+              { { pid::clarity, 55 }, { pid::compAmount, 45 }, { pid::reverbMix, 18 },
                 { pid::spaceDelay, 15 }, { pid::limDrive, 3 } } },
         };
         return p;
@@ -281,16 +281,16 @@ void T2FMasterMixProcessor::applyAssistReport (const t2f::dsp::VoiceAnalyzer::Re
 
     // Bruit de fond
     const float snr = r.snrDb;
-    float dn = snr > 55 ? 15.0f : snr > 42 ? 35.0f : snr > 30 ? 60.0f : 85.0f;
+    float dn = snr > 50 ? 0.0f : snr > 40 ? 20.0f : snr > 30 ? 45.0f : 75.0f;
     setParam (apvts, pid::dnAmount, dn);
     setParam (apvts, pid::heavyCleanse, snr < 25.0f ? 1.0f : 0.0f);
     notes.add (snr > 55 ? juce::String::fromUTF8 ("très peu de bruit") : snr > 30 ? juce::String::fromUTF8 ("bruit modéré")
                         : juce::String::fromUTF8 ("bruit important"));
 
     // Réverbération de la pièce
-    const float drv = r.tailDb > -12.0f ? 60.0f : r.tailDb > -20.0f ? 38.0f : r.tailDb > -28.0f ? 20.0f : 8.0f;
+    const float drv = r.tailDb > -12.0f ? 45.0f : r.tailDb > -20.0f ? 25.0f : 0.0f;
     setParam (apvts, pid::drvAmount, drv);
-    if (drv >= 38.0f) notes.add (juce::String::fromUTF8 ("pièce qui résonne"));
+    if (drv >= 25.0f) notes.add (juce::String::fromUTF8 ("pièce qui résonne"));
 
     // Sifflantes
     const float ds = r.sibilanceRatio > 0.12f ? 65.0f : r.sibilanceRatio > 0.06f ? 45.0f : 25.0f;
