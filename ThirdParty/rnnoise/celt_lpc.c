@@ -34,6 +34,14 @@
 #include "common.h"
 #include "pitch.h"
 
+/* T2F : tableaux de taille variable compatibles MSVC (qui ne connaît pas les VLA du C99) */
+#ifdef _MSC_VER
+#include <malloc.h>
+#define T2F_VLA(type, name, n) type *name = (type *)_alloca(sizeof(type) * (size_t)(n))
+#else
+#define T2F_VLA(type, name, n) type name[n]
+#endif
+
 void rnn_lpc(
       opus_val16       *_lpc, /* out: [0...p-1] LPC coefficients      */
 const opus_val32 *ac,  /* in:  [0...p] autocorrelation values  */
@@ -101,7 +109,7 @@ int rnn_autocorr(
    int fastN=n-lag;
    int shift;
    const opus_val16 *xptr;
-   opus_val16 xx[n];
+   T2F_VLA(opus_val16, xx, n);
    celt_assert(n>0);
    celt_assert(overlap>=0);
    if (overlap == 0)

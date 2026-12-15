@@ -40,6 +40,14 @@
 #include "celt_lpc.h"
 #include "math.h"
 
+/* T2F : tableaux de taille variable compatibles MSVC (qui ne connaît pas les VLA du C99) */
+#ifdef _MSC_VER
+#include <malloc.h>
+#define T2F_VLA(type, name, n) type *name = (type *)_alloca(sizeof(type) * (size_t)(n))
+#else
+#define T2F_VLA(type, name, n) type name[n]
+#endif
+
 static void find_best_pitch(opus_val32 *xcorr, opus_val16 *y, int len,
                             int max_pitch, int *best_pitch
 #ifdef FIXED_POINT
@@ -294,9 +302,9 @@ void rnn_pitch_search(const opus_val16 *x_lp, opus_val16 *y,
    celt_assert(max_pitch>0);
    lag = len+max_pitch;
 
-   opus_val16 x_lp4[len>>2];
-   opus_val16 y_lp4[lag>>2];
-   opus_val32 xcorr[max_pitch>>1];
+   T2F_VLA(opus_val16, x_lp4, len>>2);
+   T2F_VLA(opus_val16, y_lp4, lag>>2);
+   T2F_VLA(opus_val32, xcorr, max_pitch>>1);
 
    /* Downsample by 2 again */
    for (j=0;j<len>>2;j++)
@@ -440,7 +448,7 @@ opus_val16 rnn_remove_doubling(opus_val16 *x, int maxperiod, int minperiod,
       *T0_=maxperiod-1;
 
    T = T0 = *T0_;
-   opus_val32 yy_lookup[maxperiod+1];
+   T2F_VLA(opus_val32, yy_lookup, maxperiod+1);
    dual_inner_prod(x, x, x-T0, N, &xx, &xy);
    yy_lookup[0] = xx;
    yy=xx;
