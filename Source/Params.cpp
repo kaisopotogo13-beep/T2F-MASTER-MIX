@@ -73,9 +73,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     F (pid::formant,     "Formant Shift", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f, fmtSemi);
     C (pid::satMode,     "Saturation Mode", satModes, 0);
     F (pid::satDrive,    "Saturation Drive", pct, 15.0f, fmtPct);
-    F (pid::reverbMix,   "Lush Reverb", pct, 9.0f, fmtPct);
+    F (pid::reverbMix,   "Lush Reverb", pct, 16.0f, fmtPct);
     F (pid::spaceSize,   "Dimension Size", pct, 50.0f, fmtPct);
-    F (pid::spaceDelay,  "Dimension Delay", pct, 6.0f, fmtPct);
+    F (pid::spaceDelay,  "Dimension Delay", pct, 12.0f, fmtPct);
     F (pid::spaceWidth,  "Space Width", pct, 70.0f, fmtPct);
     F (pid::dblVoices,   "Doubler Voices", NormalisableRange<float> (0.0f, 4.0f, 1.0f), 0.0f, fmtVoices);
     F (pid::dblSpread,   "Doubler Stereo Spread", pct, 60.0f, fmtPct);
@@ -116,7 +116,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     C (pid::rvLength,    "Reverse Longueur", rvLengths(), 0);
     C (pid::rvPosition,  "Reverse Position", rvPositions(), 0);
     F (pid::rvReverb,    juce::String::fromUTF8 ("Reverse Réverb"), pct, 35.0f, fmtPct);
-    F (pid::rvLevel,     "Reverse Niveau", pct, 60.0f, fmtPct);
+    F (pid::rvLevel,     "Reverse Niveau", pct, 45.0f, fmtPct);
     B (pid::ecOn,        juce::String::fromUTF8 ("Écho"), true);
     C (pid::ecMode,      juce::String::fromUTF8 ("Écho Mode"), ecModes(), 0);
     B (pid::ecSync,      juce::String::fromUTF8 ("Écho Sync tempo"), true);
@@ -136,7 +136,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
        [] (float v, int) { return String (roundToInt (v)) + " x"; });
     F (pid::stDecay,     "Stutter Feedback", pct, 65.0f, fmtPct);
     C (pid::stFx,        "Stutter FX", stFxs(), 0);
-    F (pid::stLevel,     "Stutter Niveau", pct, 70.0f, fmtPct);
+    F (pid::stLevel,     "Stutter Niveau", pct, 60.0f, fmtPct);
 
     return layout;
 }

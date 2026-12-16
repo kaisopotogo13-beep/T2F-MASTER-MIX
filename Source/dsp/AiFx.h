@@ -530,19 +530,49 @@ namespace t2f::dsp
             bvJob.done += chunk;
             if (bvJob.done < total) return;
 
-            const float opk = tmpPeak (total);
-            float gain = bvJob.pk / opk * fxGain (st.bvLevel);
-            if (mode == 1) gain *= 0.8f;
-            const int fadeIn = std::max (1, mode == 1 ? total : mode == 4 ? total / 12 : total / 4);
-            const int cut = (int) (sr * (mode == 4 ? 0.002 : 0.006));
-            for (int kk = 0; kk < total; ++kk)
+            // 1) couleur « souffle » : sans graves boueux, aigus adoucis
             {
-                float g = gain;
-                if (kk > total - fadeIn) { const float u = (float) (total - kk) / (float) fadeIn; g *= mode == 1 ? u * u * u : u * u; }
-                if (kk < cut) g *= mode == 4 ? (float) kk / (float) cut : 0.4f + 0.6f * (float) kk / (float) cut;
-                addWet (bvJob.start - 1 - kk, tmpL[(size_t) kk] * g, tmpR[(size_t) kk] * g);
+                Biquad hpL, hpR, lpL, lpR;
+                hpL.highpass (sr, 280.0, 0.7071); hpR = hpL;
+                lpL.lowpass (sr, mode == 3 ? 3500.0 : 9500.0, 0.7071); lpR = lpL;
+                for (int i = 0; i < total; ++i)
+                {
+                    tmpL[(size_t) i] = lpL.process (hpL.process (tmpL[(size_t) i]));
+                    tmpR[(size_t) i] = lpR.process (hpR.process (tmpR[(size_t) i]));
+                }
             }
-            addMark (0, bvJob.start - total, bvJob.start);
+            // 2) le point le plus fort de la réverb tombe PILE sur le premier mot :
+            //    on saute le temps de « mise en route » de la réverb (sinon il y a un creux juste avant le mot)
+            int kp = 0; float best = 0.0f, e = 0.0f;
+            const float ec = std::exp (-1.0f / (0.004f * (float) sr));
+            for (int i = 0; i < std::min (total, (int) (0.25 * sr)); ++i)
+            {
+                const float v = std::abs (tmpL[(size_t) i]) + std::abs (tmpR[(size_t) i]);
+                e = v + ec * (e - v);
+                if (e > best) { best = e; kp = i; }
+            }
+            const int len = total - kp;
+            const float opk = std::max (1.0e-6f, best * 0.5f);
+            // 3) niveau : la crête de la montée arrive légèrement sous la voix
+            float gain = bvJob.pk / opk * fxGain (st.bvLevel) * 0.45f;
+            if (mode == 1) gain *= 0.85f;
+            // 4) forme de la montée : silence -> montée qui accélère -> coupure nette sur le mot (effet de surprise)
+            const int cut = std::max (8, (int) (sr * (mode == 4 ? 0.0015 : 0.003)));
+            for (int j = 0; j < len; ++j)
+            {
+                const int kk = kp + j;                         // j = distance avant le mot
+                const float u = 1.0f - (float) j / (float) len; // 0 au début de la montée, 1 sur le mot
+                float g = gain;
+                switch (mode)
+                {
+                    case 1:  g *= u * u * u; break;                       // doux : montée lente
+                    case 4:  g *= std::min (1.0f, u * 6.0f); break;        // gaté : plein puis coupé net
+                    default: g *= u * u; break;                            // classique / shimmer / sombre
+                }
+                if (j < cut) g *= (float) j / (float) cut;                 // pas de clic à la coupure
+                addWet (bvJob.start - 1 - j, tmpL[(size_t) kk] * g, tmpR[(size_t) kk] * g);
+            }
+            addMark (0, bvJob.start - len, bvJob.start);
             bvJob.active = false;
         }
 

@@ -244,11 +244,12 @@ namespace t2f::dsp
 
         void setParams (float reverb01, float size01, float delay01, float width01)
         {
-            revSm.setTargetValue (reverb01 * 0.55f);
-            dlySm.setTargetValue (delay01 * 0.45f);
+            // courbe douce : 20 % ≈ réverb bien présente (-13 dB sous la voix), 100 % ≈ -6 dB
+            revSm.setTargetValue (6.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, reverb01)));
+            dlySm.setTargetValue (5.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, delay01)));
             widthSm.setTargetValue (0.2f + 1.4f * width01);
             size = size01;
-            const float t60 = 0.35f + 1.6f * size01;   // plaque studio courte : présence sans brouiller
+            const float t60 = 0.6f + 2.2f * size01;   // plaque studio : enveloppe la voix sans la brouiller
             const float scale = 0.65f + 0.9f * size01;
             static constexpr float ms[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.3f, 67.9f, 73.7f };
             for (int k = 0; k < 8; ++k)
@@ -316,11 +317,13 @@ namespace t2f::dsp
                 envF = ax > envF ? ax + duckFastA * (envF - ax) : ax + duckFastR * (envF - ax);
                 envS = envF > envS ? envF + duckSlowA * (envS - envF) : envF + duckSlowR * (envS - envF);
                 const float rel = envS > 1.0e-4f ? juce::jlimit (0.0f, 1.0f, envF / envS) : 0.0f;
-                const float target = 1.0f - 0.8f * rel * rel * (3.0f - 2.0f * rel);   // jusqu'à -14 dB
+                const float target = 1.0f - rel * rel * (3.0f - 2.0f * rel);
                 duckG = target < duckG ? target + duckGainA * (duckG - target) : target + duckGainR * (duckG - target);
-                float wl = (rl * rv + tl * dv * (0.35f + 0.65f * duckG)) ;
-                float wr = (rr * rv + tr * dv * (0.35f + 0.65f * duckG));
-                wl *= 0.2f + 0.8f * duckG; wr *= 0.2f + 0.8f * duckG;
+                // réverb : s'efface un peu pendant les mots (-6 dB) pour rester propre, enveloppe entre les phrases
+                // écho : surtout entre les phrases (-12 dB pendant les mots), pour que les répétitions s'entendent sans brouiller
+                const float rg = 0.5f + 0.5f * duckG, dg = 0.25f + 0.75f * duckG;
+                float wl = rl * rv * rg + tl * dv * dg;
+                float wr = rr * rv * rg + tr * dv * dg;
                 wl = ch[0].wetLp.process (ch[0].wetHp.process (wl));
                 wr = ch[1].wetLp.process (ch[1].wetHp.process (wr));
                 // largeur stéréo de l'effet
