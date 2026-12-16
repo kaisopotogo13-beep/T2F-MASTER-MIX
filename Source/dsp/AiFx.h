@@ -69,7 +69,7 @@ namespace t2f::dsp
             inPhrase = false; silence = 1000000; activeHops = 0;
             speechRef = -50.0f; floorDb = -80.0f; prevDb.fill (-100.0f);
             phraseIdx = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
-            { const juce::SpinLock::ScopedLockType sl (logLock); marks.fill ({}); envHist.fill (0.0f); markW = 0; outNow = 0; }
+            { const juce::SpinLock::ScopedLockType sl (logLock); marks.fill ({}); envHist.fill (0.0f); markW = 0; outNow = 0; inNow = 0; }
             duck.env = 0; wow = 0; crushHold[0] = crushHold[1] = 0; crushCount = 0;
         }
 
@@ -78,11 +78,11 @@ namespace t2f::dsp
         // ---- affichage « détection de phrases » (lu par l'interface)
         struct Marker { long long a = 0, b = 0; int type = -1; };   // 0 backverb, 1 reverse, 2 écho, 3 stutter
         static constexpr int envBins = 2048, envStep = 512;
-        struct Display { long long now = 0; double sr = 48000.0; std::array<float, envBins> env {}; std::array<Marker, 24> marks {}; };
+        struct Display { long long now = 0, ahead = 0; double sr = 48000.0; std::array<float, envBins> env {}; std::array<Marker, 24> marks {}; };
         void getDisplay (Display& d) const
         {
             const juce::SpinLock::ScopedLockType sl (logLock);
-            d.now = outNow; d.sr = sr; d.env = envHist; d.marks = marks;
+            d.now = outNow; d.ahead = inNow; d.sr = sr; d.env = envHist; d.marks = marks;
         }
         void setTempo (double bpm) { if (bpm > 30.0 && bpm < 300.0) tempo = bpm; }
         void setSettings (const Settings& s)
@@ -132,11 +132,12 @@ namespace t2f::dsp
                     dl += wet[0][r]; dr += wet[1][r];
                 }
                 wet[0][r] = wet[1][r] = 0.0f; dryG[r] = 1.0f; sendG[r] = 0.0f;
-                envPk = std::max (envPk, std::abs (o >= 0 ? 0.5f * (inR[0][r] + inR[1][r]) : 0.0f));
+                // historique de niveau, à l'heure de l'ENTRÉE : on voit aussi la voix qui arrive
+                envPk = std::max (envPk, std::abs (0.5f * (xl + xr)));
                 if (++envCnt >= envStep)
                 {
                     const juce::SpinLock::ScopedTryLockType tl (logLock);
-                    if (tl.isLocked()) { envHist[(size_t) (((o / envStep) % envBins + envBins) % envBins)] = envPk; outNow = o; }
+                    if (tl.isLocked()) { envHist[(size_t) ((t / envStep) % envBins)] = envPk; outNow = o; inNow = t; }
                     envCnt = 0; envPk = 0.0f;
                 }
 
@@ -591,6 +592,6 @@ namespace t2f::dsp
         std::array<float, envBins> envHist {};
         int markW = 0, envCnt = 0;
         float envPk = 0.0f;
-        long long outNow = 0;
+        long long outNow = 0, inNow = 0;
     };
 }

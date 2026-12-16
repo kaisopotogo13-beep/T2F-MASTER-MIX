@@ -756,8 +756,10 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (wb, 10.0f, 1.0f);
         t2f::dsp::AiFx::Display d;
         ed.proc.getAiDisplay (d);
+        // fenêtre : 6 s passées + 2 s à venir (l'IA voit la voix avant qu'elle soit jouée)
         const double span = 8.0;
-        const double t1 = (double) d.now / d.sr, t0 = t1 - span;
+        const double tNow = (double) d.now / d.sr, tAhead = (double) d.ahead / d.sr;
+        const double t0 = tNow - span * 0.75, t1 = t0 + span;
         auto xOf = [&] (double t) { return wb.getX() + (float) ((t - t0) / span) * wb.getWidth(); };
         // grille (1 s)
         g.setColour (juce::Colours::white.withAlpha (0.05f));
@@ -781,10 +783,11 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
             {
                 const double tt = t0 + span * x / W;
                 const long long bin = (long long) std::floor (tt * d.sr / t2f::dsp::AiFx::envStep);
-                if (bin < 0 || tt > t1) continue;
+                if (bin < 0 || tt > tAhead) continue;
                 const float v = std::min (1.0f, std::sqrt (d.env[(size_t) (bin % t2f::dsp::AiFx::envBins)]) * 1.4f);
                 const int ty = typeAt[(size_t) x];
-                g.setColour (ty >= 0 ? colAccent[ty].withAlpha (0.9f) : juce::Colour (0xff8a93a5).withAlpha (0.55f));
+                const float fut = tt > tNow ? 0.45f : 1.0f;   // ce qui n'est pas encore joué est plus pâle
+                g.setColour (ty >= 0 ? colAccent[ty].withAlpha (0.9f * fut) : juce::Colour (0xff8a93a5).withAlpha (0.55f * fut));
                 g.fillRect (juce::Rectangle<float> (wb.getX() + x, cy - v * hh, 1.6f, std::max (1.0f, 2 * v * hh)));
             }
         // zones + repères
@@ -805,6 +808,17 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
             }
             g.setFont (font (16.0f, W::semibold)); g.setColour (c);
             g.drawText (names[m.type], juce::Rectangle<float> (xa + 10, wb.getY() + 6, 200, 20), juce::Justification::centredLeft);
+        }
+        // tête de lecture
+        if (any)
+        {
+            const float xp = xOf (tNow);
+            juce::Path ph; ph.startNewSubPath (xp, wb.getY() + 2); ph.lineTo (xp, wb.getBottom() - 2);
+            neonStroke (g, ph, juce::Colours::white, 2.0f, 1.0f);
+            juce::Path tri; tri.addTriangle (xp - 8, wb.getY() - 8, xp + 8, wb.getY() - 8, xp, wb.getY() + 4);
+            g.setColour (juce::Colours::white); g.fillPath (tri);
+            g.setFont (font (14.0f, W::semibold)); g.setColour (col::dim);
+            g.drawText (juce::String::fromUTF8 ("À VENIR (l'IA prépare)"), juce::Rectangle<float> (xp + 10, wb.getBottom() - 22, 260, 18), juce::Justification::centredLeft);
         }
         if (! any || ! ed.proc.apvts.getRawParameterValue (pid::aiOn)->load())
         {
