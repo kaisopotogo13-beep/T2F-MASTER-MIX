@@ -110,7 +110,7 @@ namespace
                 { pid::spaceSize, 50 }, { pid::spaceDelay, 26 }, { pid::spaceWidth, 85 }, { pid::limDrive, 3 } } },
 
             { "Rap FR", "Rap FR - Marseille Auto-Tune",
-              { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 100 }, { pid::dblVoices, 1 },
+              { { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 72 }, { pid::dblVoices, 1 },
                 { pid::dblSpread, 60 }, { pid::satMode, 0 }, { pid::satDrive, 25 }, { pid::compAmount, 45 },
                 { pid::compRatio, 3.5f }, { pid::air, 45 }, { pid::deq1Freq, 250 }, { pid::deq1Gain, -2.0f },
                 { pid::deq3Gain, 3.5f }, { pid::reverbMix, 18 }, { pid::spaceSize, 45 }, { pid::spaceDelay, 35 }, { pid::limDrive, 3 } } },

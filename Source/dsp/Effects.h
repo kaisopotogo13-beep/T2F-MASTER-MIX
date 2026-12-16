@@ -229,10 +229,14 @@ namespace t2f::dsp
             for (auto& d : dly) d.prepare ((int) (sr * 2.1));
             for (auto& f : damp) f = 0.0f;
             for (auto& c : ch) { c.wetHp.reset(); c.wetLp.reset(); c.fbHp.reset(); c.fbLp.reset(); }
-            for (auto& c : ch) { c.wetHp.highpass (sr, 220.0, 0.7); c.wetLp.lowpass (sr, 9500.0, 0.7); c.fbHp.highpass (sr, 300.0, 0.7); c.fbLp.lowpass (sr, 4800.0, 0.7); }
+            for (auto& c : ch) { c.wetHp.highpass (sr, 280.0, 0.7); c.wetLp.lowpass (sr, 9500.0, 0.7); c.fbHp.highpass (sr, 300.0, 0.7); c.fbLp.lowpass (sr, 4800.0, 0.7); }
             for (int k = 0; k < 8; ++k) lfo[(size_t) k] = 0.13 * k;
             revSm.reset (sr, 0.05); dlySm.reset (sr, 0.05); widthSm.reset (sr, 0.05);
             timeSm.reset (sr, 0.3); timeSm.setCurrentAndTargetValue ((float) (0.375 * sr));
+            duckFastA = std::exp (-1.0f / (0.004f * (float) sr)); duckFastR = std::exp (-1.0f / (0.12f * (float) sr));
+            duckSlowA = std::exp (-1.0f / (0.05f * (float) sr)); duckSlowR = std::exp (-1.0f / (2.0f * (float) sr));
+            duckGainR = std::exp (-1.0f / (0.28f * (float) sr)); duckGainA = std::exp (-1.0f / (0.012f * (float) sr));
+            envF = envS = 0.0f; duckG = 1.0f;
             wetL.assign ((size_t) maxBlock, 0.0f); wetR = wetL;
         }
 
@@ -244,7 +248,7 @@ namespace t2f::dsp
             dlySm.setTargetValue (delay01 * 0.45f);
             widthSm.setTargetValue (0.2f + 1.4f * width01);
             size = size01;
-            const float t60 = 0.7f + 3.6f * size01;
+            const float t60 = 0.6f + 2.6f * size01;   // queue courte et propre : elle relâche légèrement
             const float scale = 0.65f + 0.9f * size01;
             static constexpr float ms[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.3f, 67.9f, 73.7f };
             for (int k = 0; k < 8; ++k)
@@ -273,7 +277,7 @@ namespace t2f::dsp
 
                 // ---- réverbération
                 pre.push (in);
-                float x = pre.tap ((int) (0.018 * sr));
+                float x = pre.tap ((int) (0.032 * sr));   // pré-délai : les attaques des mots restent nettes
                 for (int a = 0; a < 4; ++a)
                 {
                     static constexpr float apMs[4] = { 4.7f, 3.6f, 12.7f, 9.3f };
@@ -307,8 +311,16 @@ namespace t2f::dsp
                 dly[0].push (in + fl * feedback);
                 dly[1].push (fr * feedback);
 
-                float wl = rl * rv + tl * dv;
-                float wr = rr * rv + tr * dv;
+                // ---- ducking : l'effet s'efface pendant les mots et revient doucement entre les phrases
+                const float ax = std::abs (in);
+                envF = ax > envF ? ax + duckFastA * (envF - ax) : ax + duckFastR * (envF - ax);
+                envS = envF > envS ? envF + duckSlowA * (envS - envF) : envF + duckSlowR * (envS - envF);
+                const float rel = envS > 1.0e-4f ? juce::jlimit (0.0f, 1.0f, envF / envS) : 0.0f;
+                const float target = 1.0f - 0.72f * rel * rel * (3.0f - 2.0f * rel);   // jusqu'à -11 dB
+                duckG = target < duckG ? target + duckGainA * (duckG - target) : target + duckGainR * (duckG - target);
+                float wl = (rl * rv + tl * dv * (0.35f + 0.65f * duckG)) ;
+                float wr = (rr * rv + tr * dv * (0.35f + 0.65f * duckG));
+                wl *= 0.28f + 0.72f * duckG; wr *= 0.28f + 0.72f * duckG;
                 wl = ch[0].wetLp.process (ch[0].wetHp.process (wl));
                 wr = ch[1].wetLp.process (ch[1].wetHp.process (wr));
                 // largeur stéréo de l'effet
@@ -328,6 +340,7 @@ namespace t2f::dsp
             }
         }
 
+        float envF = 0, envS = 0, duckG = 1, duckFastA = 0, duckFastR = 0, duckSlowA = 0, duckSlowR = 0, duckGainA = 0, duckGainR = 0;
         static void hadamard8 (float* x) noexcept
         {
             for (int h = 1; h < 8; h <<= 1)

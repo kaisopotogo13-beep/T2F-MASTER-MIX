@@ -64,10 +64,11 @@ namespace t2f::dsp
             const bool tuneOn = scale > 0 && amount > 0.001f;
             const bool formOn = std::abs (formantSemis) > 0.01f;
             activeSm.setTargetValue (tuneOn || formOn ? 1.0f : 0.0f);
-            tuning = tuneOn;
+            tuning = tuneOn; formantOn = formOn;
             // temps de correction : 300 ms (doux) à 1 ms (effet « robot »)
             const float ms = 1.0f + 300.0f * (1.0f - amount) * (1.0f - amount);
             ratioCoef = timeCoef (sr, ms);
+            voiceMixCoef = timeCoef (sr, 6.0f);
         }
 
         void process (float* const* data, int numCh, int n) noexcept
@@ -94,6 +95,10 @@ namespace t2f::dsp
                 ratio = ratioTarget + ratioCoef * (ratio - ratioTarget);
 
                 curRead = oRead;
+                // le traitement ne s'applique qu'aux parties chantées qui ont besoin d'être corrigées :
+                // consonnes, souffles et notes déjà justes restent 100 % d'origine (pas de grésillement)
+                const float need = (formantOn || voiced) ? 1.0f : 0.0f;
+                voiceMix = need + voiceMixCoef * (voiceMix - need);
                 const float act = activeSm.getNextValue();
                 if (act > 0.0f || activeSm.isSmoothing())
                 {
@@ -116,7 +121,7 @@ namespace t2f::dsp
                     {
                         const float ws = wsum[ix];
                         const float wet = ws > 1.0e-4f ? s.acc[ix] / ws : 0.0f;
-                        y = dry + act * (wet - dry);
+                        y = dry + act * voiceMix * (wet - dry);
                     }
                     s.acc[ix] = 0.0f;
                     data[c][i] = y;
@@ -323,6 +328,7 @@ namespace t2f::dsp
         int decim = 4, decCount = 0, detNew = 0, W = 384, maxLag = 185, minLag = 12;
         int tMax = 740, latency = 2300, ringSize = 16384, mask = 16383, scale = 0;
         float amount = 0, step = 1.0f, ratio = 1.0f, ratioTarget = 1.0f, ratioCoef = 0.99f, lowF = 70, highF = 1000, lvl = 0;
-        bool voiced = false, tuning = false;
+        bool voiced = false, tuning = false, formantOn = false;
+        float voiceMix = 0.0f, voiceMixCoef = 0.995f;
     };
 }

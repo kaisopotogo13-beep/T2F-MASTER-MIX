@@ -220,14 +220,14 @@ int promoMain (const char* voicePath, const char* outDir)
         { Section s; s.kind = 1; s.dur = 4.0; s.abSplit = false; s.title = juce::String::fromUTF8 ("TA VOIX SONNE PRO");
           s.subtitle = juce::String::fromUTF8 ("Voix brute  •  avec T2F  •  sur la prod");
           s.automate = [] (T2FMasterMixProcessor&, double, double) {}; s.preset = 0; S.push_back (s); }
-        const char* ab[] = { "Lead Vocal - Pure Clarity & Lush Depth", "Rap FR - Drill Sombre", "Rap FR - Marseille Auto-Tune",
+        const char* ab[] = { "Lead Vocal - Pure Clarity & Lush Depth", "Rap FR - Drill Sombre", "Rap FR - Sombre & Intime",
                              "Rap FR - Afro Mélodique", "R&B - Silky Harmonies" };
         const juce::StringArray nm = T2FMasterMixProcessor::presetNames();
         for (auto* n : ab)
         {
             const int idx = nm.indexOf (juce::String::fromUTF8 (n));
             if (idx < 0) { std::printf ("preset introuvable %s\n", n); continue; }
-            Section s; s.kind = 4; s.dur = 15.0; s.triple = true; s.bypassBefore = true; s.preset = idx;
+            Section s; s.kind = 4; s.dur = 17.6; s.triple = true; s.bypassBefore = true; s.preset = idx;
             s.title = nm[idx].upToFirstOccurrenceOf (" - ", false, false).length() < 8 ? nm[idx] : nm[idx].upToFirstOccurrenceOf (" - ", false, false);
             s.title = nm[idx];
             s.subtitle = T2FMasterMixProcessor::presetCategory (idx);
@@ -274,6 +274,10 @@ int promoMain (const char* voicePath, const char* outDir)
     {
         auto& sec = S[si];
         if (cursor + sec.dur + 0.5 > vlen / SR) cursor = 15.6;
+        static juce::StringArray fixedStarts = juce::StringArray::fromTokens (std::getenv ("T2F_STARTS") ? std::getenv ("T2F_STARTS") : "", ",", "");
+        static int fixedIdx = 0;
+        if (sec.triple && fixedIdx < fixedStarts.size()) cursor = fixedStarts[fixedIdx++].getDoubleValue();
+        else
         while (loudAt (cursor) < 0.02f && cursor < vlen / SR - sec.dur - 1) cursor += 0.25;
         const double start = cursor; cursor += sec.triple ? sec.dur / 3.0 : sec.repeat ? sec.dur * 0.5 : sec.dur;
 
@@ -502,7 +506,7 @@ int promoMain (const char* voicePath, const char* outDir)
         juce::WavAudioFormat wav;
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (wf), SR, 2, 24, {}, 0));
         w->writeFromAudioSampleBuffer (out, 0, nOut);
-        std::printf ("scène %2d  %-34s %.1f s  (voix %.1f s)\n", (int) si, sec.title.toRawUTF8(), sec.dur, start);
+        std::printf ("scène %2d  %-34s %.1f s  (voix %.3f s)\n", (int) si, sec.title.toRawUTF8(), sec.dur, start);
         std::fflush (stdout);
         videoT += sec.dur;
         ed.reset();
