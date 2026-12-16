@@ -5,7 +5,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
-project(T2FMasterMix VERSION 1.5.0 LANGUAGES C CXX)
+project(T2FMasterMix VERSION 1.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,10 @@ else()
 endif()
 
 # --- Ressources graphiques et polices ---------------------------------------
+# Boutique (Gumroad) : identifiant du produit et lien d'achat
+set(T2F_GUMROAD_PRODUCT_ID "" CACHE STRING "Identifiant produit Gumroad pour verifier les cles")
+set(T2F_STORE_URL "" CACHE STRING "Lien de la page d'achat")
+
 juce_add_binary_data(T2FAssets SOURCES
     Assets/knob_silver.png
     Assets/knob_small.png
@@ -85,7 +89,9 @@ target_compile_definitions(T2FMasterMix PUBLIC
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
-    R8B_PFFFT=0)
+    R8B_PFFFT=0
+    T2F_GUMROAD_PRODUCT_ID="${T2F_GUMROAD_PRODUCT_ID}"
+    T2F_STORE_URL="${T2F_STORE_URL}")
 
 target_link_libraries(T2FMasterMix
     PRIVATE
@@ -94,6 +100,7 @@ target_link_libraries(T2FMasterMix
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_opengl
+        juce::juce_cryptography
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

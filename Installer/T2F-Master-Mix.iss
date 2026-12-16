@@ -1,6 +1,6 @@
 ; Installateur Windows de T2F Master Mix (Inno Setup)
 #define AppName "T2F Master Mix"
-#define AppVersion "1.5.0"
+#define AppVersion "1.6.0"
 #define BuildDir "..\build\T2FMasterMix_artefacts\Release"
 
 [Setup]

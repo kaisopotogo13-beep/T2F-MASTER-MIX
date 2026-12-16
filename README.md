@@ -34,8 +34,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-## Licences
+## Licence
 
-Ce projet est sous licence AGPLv3 (voir `LICENSE`), comme le framework JUCE utilisé en version libre.
-Composants inclus : RNNoise (BSD, Xiph/Mozilla), r8brain-free-src (MIT, Aleksey Vaneev),
-polices Barlow (SIL Open Font License).
+Logiciel commercial, tous droits réservés (voir `LICENSE`). Essai 14 jours puis clé de licence Gumroad.
+Composants inclus : JUCE (licence Starter), RNNoise (BSD), r8brain-free-src (MIT), polices Barlow (OFL).

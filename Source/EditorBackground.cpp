@@ -105,9 +105,8 @@ void T2FMasterMixEditor::Background::paint (juce::Graphics& g)
     {
         const R badge (500, 84, 88, 26);
         neonBox (g, badge, 6.0f, col::cyan, 0.9f);
-        g.setFont (font (15, W::bold)); neonText (g, "V1.5 PRO", badge, juce::Justification::centred, col::cyan, 0.8f);
+        g.setFont (font (15, W::bold)); neonText (g, "V1.6 PRO", badge, juce::Justification::centred, col::cyan, 0.8f);
     }
-    text (g, "SONIC LABS", { 500, 119, 150, 20 }, 16, W::medium, juce::Colour (0xffaab2c2));
     text (g, "PRESET:", { 682, 74, 100, 26 }, 19, W::semibold, juce::Colour (0xffc3c9d6));
 
     // ---- vumètres de l'en-tête

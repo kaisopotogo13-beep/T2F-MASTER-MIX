@@ -2,6 +2,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include <cstdio>
+#include <cstdlib>
+#include "../Source/License.h"
 
 
 namespace
@@ -193,6 +195,22 @@ int main (int argc, char** argv)
                 if (r->getParameterID() == "clarity") v = r->convertFrom0to1 (r->getValue());
             check (std::abs (v - 77.0f) < 0.2f, juce::String::formatted ("Rappel de l'état (clarity = %.1f)", v));
         }
+    }
+
+    // 6) Licence : essai actif, mauvaise clé refusée, accès VIP accepté
+    {
+        auto& lic = t2f::License::get();
+        lic.refresh();
+        check (lic.state() != t2f::License::State::expired, "Licence : essai disponible au premier lancement");
+        bool okBad = true; lic.activate ("FAUSSE-CLE-1234", [&] (bool ok, juce::String) { okBad = ok; });
+        check (! okBad, "Licence : une fausse clé est refusée");
+        if (auto* vip = std::getenv ("T2F_VIP_TEST"))   // la clé VIP n'est jamais écrite dans le dépôt
+        {
+            bool okVip = false; lic.activate (juce::String (vip).toLowerCase(), [&] (bool ok, juce::String) { okVip = ok; });
+            check (okVip && lic.state() == t2f::License::State::licensed, "Licence : l'accès VIP active le plugin");
+        }
+        lic.deactivateHere();
+        check (lic.state() != t2f::License::State::licensed, "Licence : désactivation");
     }
 
     std::printf ("\n%s : %d échec(s)\n", failures == 0 ? "TOUT EST BON" : "PROBLÈMES", failures);

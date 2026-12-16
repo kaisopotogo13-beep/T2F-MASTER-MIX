@@ -3,6 +3,7 @@
 #include <juce_opengl/juce_opengl.h>
 #include "PluginProcessor.h"
 #include "ui/Displays.h"
+#include "License.h"
 
 class T2FMasterMixEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -16,6 +17,7 @@ public:
 
     static constexpr int baseW = 1928, baseH = 1172;
     void refreshDisplays() { timerCallback(); }   // utilisé par les tests
+    void openLicensePanel() { licensePanel.open(); }
 
 private:
     void timerCallback() override;
@@ -45,11 +47,32 @@ private:
         T2FMasterMixEditor& ed;
     };
 
+    // fenêtre d'activation de la licence
+    struct LicensePanel : public juce::Component
+    {
+        explicit LicensePanel (T2FMasterMixEditor& e);
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        void mouseDown (const juce::MouseEvent&) override {}
+        void open();
+        T2FMasterMixEditor& ed;
+        juce::TextEditor keyBox;
+        t2f::ui::HeaderButton activateBtn { juce::String::fromUTF8 ("ACTIVER") }, buyBtn { juce::String::fromUTF8 ("ACHETER UNE LICENCE") },
+                              closeBtn { juce::String::fromUTF8 ("FERMER") };
+        juce::String status;
+        bool statusOk = false, busy = false;
+    };
+
     struct KnobSpec { juce::String id; float x, y, s; juce::String label; int kind; float ly; float fs; bool bipolar; };
 
     juce::Component root;
     Background background { *this };
     Overlay overlay { *this };
+    LicensePanel licensePanel { *this };
+    t2f::ui::HeaderButton licenseBtn { "licence" };
+    void updateLicenseButton();
+    int licenseTick = 0;
+    bool shownExpired = false;
 
     juce::OwnedArray<t2f::ui::ImageKnob> knobs;
     std::vector<KnobSpec> knobSpecs;

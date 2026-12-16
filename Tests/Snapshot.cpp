@@ -1,3 +1,4 @@
+#include <cstdlib>
 // Capture de l'interface (sans écran) pour vérification visuelle
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -24,7 +25,7 @@ int snapshotMain (const char* path, float scale)
             b.setSample (0, i, v); b.setSample (1, i, v);
         }
         p->processBlock (b, m);
-        if (k % 3 == 0) if (auto* e = dynamic_cast<T2FMasterMixEditor*> (ed.get())) e->refreshDisplays();
+        if (k % 3 == 0) if (auto* e = dynamic_cast<T2FMasterMixEditor*> (ed.get())) { e->refreshDisplays(); if (std::getenv ("T2F_SNAP_LICENSE")) e->openLicensePanel(); }
     }
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
     juce::File f (path); f.deleteFile();

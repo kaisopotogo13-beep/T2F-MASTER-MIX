@@ -1,8 +1,7 @@
 name: Compilation Mac
 
 on:
-  push:
-    branches: [ main ]
+  # compilation Mac lancée à la demande (économise les minutes GitHub du dépôt privé)
   workflow_dispatch:
 
 permissions:

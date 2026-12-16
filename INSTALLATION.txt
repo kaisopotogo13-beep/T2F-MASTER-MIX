@@ -22,6 +22,15 @@ MAC
 
 3. Redémarre ton logiciel de musique.
 
+LICENCE
+-------
+- Le plugin marche complètement pendant 14 jours d'essai gratuit.
+- Pour l'activer : clique sur "ESSAI : X JOURS" en haut à gauche du plugin,
+  colle la clé reçue par e-mail après ton achat, puis ACTIVER.
+- Internet est nécessaire une seule fois pour l'activation. Une clé marche
+  sur 3 ordinateurs.
+- Sans clé après l'essai, le son passe sans traitement.
+
 CONSEILS
 --------
 - Mets T2F Master Mix sur ta piste de voix.

@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "License.h"
 #include "PluginEditor.h"
 
 using namespace t2f;
@@ -123,7 +124,8 @@ void T2FMasterMixProcessor::readParameters()
     air.setParams (pAir.get() * 0.01f);
     space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
-    bypassSm.setTargetValue (pBypass.get() > 0.5f ? 1.0f : 0.0f);
+    // essai terminé sans licence : le son passe sans traitement
+    bypassSm.setTargetValue ((pBypass.get() > 0.5f || ! t2f::License::get().canProcess()) ? 1.0f : 0.0f);
 }
 
 //==============================================================================

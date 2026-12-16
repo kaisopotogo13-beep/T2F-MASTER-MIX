@@ -76,6 +76,12 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
             &voicesBtn, &dynBtn, &shelfBtn, &settingsBtn, &osBtn })
         root.addAndMakeVisible (c);
     root.addAndMakeVisible (overlay);
+    root.addAndMakeVisible (licenseBtn);
+    licenseBtn.flat = true;
+    licenseBtn.onClick = [this] { licensePanel.open(); };
+    licenseBtn.setTooltip (juce::String::fromUTF8 ("Licence : activer T2F MASTER MIX"));
+    root.addChildComponent (licensePanel);
+    updateLicenseButton();
 
     for (auto* s : { &voicesSlider, &spreadSlider, &compAmountSlider, &ceilingSlider, &loudnessSlider })
         s->onGestureStart = [this] { proc.undo.beginNewTransaction(); };
@@ -370,6 +376,8 @@ void T2FMasterMixEditor::resized()
     redoBtn.setBounds (943, 118, 40, 34);
     bypassBtn.setBounds (1012, 118, 85, 34);
     assistBtn.setBounds (1115, 118, 128, 34);
+    licenseBtn.setBounds (488, 114, 170, 30);
+    licensePanel.setBounds (0, 0, baseW, baseH);
     scaleBtn.setBounds (1560, 414, 76, 26);
     voicesBtn.setBounds (1606, 733, 84, 26);
     dynBtn.setBounds (1145, 965, 44, 28);
@@ -412,6 +420,7 @@ void T2FMasterMixEditor::timerCallback()
     aBtn.repaint(); bBtn.repaint();
     scaleBtn.repaint(); voicesBtn.repaint(); osBtn.repaint();
     overlay.repaint();
+    if (++licenseTick % 60 == 0) updateLicenseButton();
 }
 
 //==============================================================================
@@ -443,7 +452,7 @@ void T2FMasterMixEditor::showSettingsMenu()
     const int cur = (int) proc.apvts.getRawParameterValue (pid::oversampling)->load();
     for (int i = 0; i < 4; ++i) os.addItem (10 + i, t2f::osChoices[i] + (i == 2 ? juce::String::fromUTF8 ("  (recommandé)") : juce::String()), true, cur == i);
     for (int pct : { 50, 65, 80, 100 }) size.addItem (100 + pct, juce::String (pct) + " %", true, std::abs (uiScale * 100 - pct) < 1);
-    m.addSectionHeader ("T2F MASTER MIX v1.5");
+    m.addSectionHeader ("T2F MASTER MIX v1.6");
     m.addSubMenu (juce::String::fromUTF8 ("Qualité (sur-échantillonnage)"), os);
     m.addSubMenu ("Taille de l'interface", size);
     m.addSeparator();
@@ -508,5 +517,113 @@ void T2FMasterMixEditor::Overlay::paint (juce::Graphics& g)
         neonBox (g, r, 8.0f, col::orange, 0.7f);
         g.setFont (font (16.0f, W::medium)); g.setColour (col::text);
         g.drawFittedText (ed.toast, r.reduced (12, 2).toNearestInt(), juce::Justification::centred, 1);
+    }
+}
+
+//==============================================================================
+// Licence
+void T2FMasterMixEditor::updateLicenseButton()
+{
+    auto& lic = t2f::License::get();
+    lic.refresh();
+    const auto st = lic.state();
+    const int days = lic.daysLeft();
+    licenseBtn.drawContent = [st, days] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        g.setFont (font (16.0f, W::semibold));
+        if (st == t2f::License::State::licensed)
+        { g.setColour (juce::Colour (0xffaab2c2)); g.drawText (juce::String::fromUTF8 ("LICENCE ACTIVÉE"), r, juce::Justification::centredLeft); }
+        else if (st == t2f::License::State::trial)
+            neonText (g, juce::String::fromUTF8 ("ESSAI : ") + juce::String (days) + (days > 1 ? " JOURS" : " JOUR"), r, juce::Justification::centredLeft, col::orange, 0.8f);
+        else
+            neonText (g, juce::String::fromUTF8 ("ESSAI TERMINÉ"), r, juce::Justification::centredLeft, col::pink, 0.9f);
+    };
+    licenseBtn.repaint();
+    if (st == t2f::License::State::expired && ! shownExpired) { shownExpired = true; licensePanel.open(); }
+}
+
+T2FMasterMixEditor::LicensePanel::LicensePanel (T2FMasterMixEditor& e) : ed (e)
+{
+    keyBox.setFont (font (22.0f, W::semibold));
+    keyBox.setJustification (juce::Justification::centred);
+    keyBox.setTextToShowWhenEmpty ("XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX", juce::Colour (0xff5c6475));
+    keyBox.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff12151c));
+    keyBox.setColour (juce::TextEditor::outlineColourId, col::cyan.withAlpha (0.5f));
+    keyBox.setColour (juce::TextEditor::focusedOutlineColourId, col::cyan);
+    keyBox.setColour (juce::TextEditor::textColourId, col::text);
+    keyBox.onReturnKey = [this] { activateBtn.triggerClick(); };
+    addAndMakeVisible (keyBox);
+    for (auto* b : { &activateBtn, &buyBtn, &closeBtn }) addAndMakeVisible (b);
+    activateBtn.lit = true; activateBtn.accent = col::cyan;
+    buyBtn.lit = true; buyBtn.accent = col::orange;
+    activateBtn.onClick = [this]
+    {
+        if (busy) return;
+        busy = true; statusOk = false; status = juce::String::fromUTF8 ("Vérification de la clé…"); repaint();
+        juce::Component::SafePointer<LicensePanel> safe (this);
+        t2f::License::get().activate (keyBox.getText(), [safe] (bool ok, juce::String msg)
+        {
+            if (safe == nullptr) return;
+            safe->busy = false; safe->statusOk = ok; safe->status = msg;
+            safe->ed.updateLicenseButton();
+            safe->repaint();
+        });
+    };
+    buyBtn.onClick = [] { if (t2f::License::storeUrl().isNotEmpty()) juce::URL (t2f::License::storeUrl()).launchInDefaultBrowser(); };
+    closeBtn.onClick = [this] { setVisible (false); };
+}
+
+void T2FMasterMixEditor::LicensePanel::open()
+{
+    auto& lic = t2f::License::get();
+    lic.refresh();
+    status = {}; statusOk = false;
+    if (lic.state() == t2f::License::State::licensed) { keyBox.setText (lic.key(), false); status = juce::String::fromUTF8 ("Licence activée sur cet ordinateur. Merci !"); statusOk = true; }
+    buyBtn.setVisible (lic.state() != t2f::License::State::licensed && t2f::License::storeUrl().isNotEmpty());
+    setVisible (true); toFront (true);
+    keyBox.grabKeyboardFocus();
+}
+
+void T2FMasterMixEditor::LicensePanel::resized()
+{
+    keyBox.setBounds (624, 540, 680, 56);
+    activateBtn.setBounds (624, 620, 200, 48);
+    buyBtn.setBounds (844, 620, 260, 48);
+    closeBtn.setBounds (1124, 620, 180, 48);
+}
+
+void T2FMasterMixEditor::LicensePanel::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.72f));
+    const juce::Rectangle<float> box (584, 340, 760, 420);
+    g.setColour (juce::Colour (0xff1b1f28)); g.fillRoundedRectangle (box, 14.0f);
+    neonBox (g, box, 14.0f, col::cyan, 0.9f);
+
+    auto& lic = t2f::License::get();
+    g.setFont (font (34.0f, W::bold));
+    neonText (g, juce::String::fromUTF8 ("ACTIVER T2F MASTER MIX"), { 584, 372, 760, 44 }, juce::Justification::centred, col::cyan);
+
+    juce::String line;
+    juce::Colour c = col::text;
+    switch (lic.state())
+    {
+        case t2f::License::State::licensed: line = juce::String::fromUTF8 ("Ta licence est active."); break;
+        case t2f::License::State::trial:
+            line = juce::String::fromUTF8 ("Version d'essai : encore ") + juce::String (lic.daysLeft()) + juce::String::fromUTF8 (lic.daysLeft() > 1 ? " jours complets." : " jour complet.");
+            c = col::orange; break;
+        case t2f::License::State::expired:
+            line = juce::String::fromUTF8 ("L'essai de 14 jours est terminé : le son passe sans traitement."); c = col::pink; break;
+    }
+    g.setFont (font (20.0f, W::semibold)); g.setColour (c);
+    g.drawText (line, juce::Rectangle<float> (604, 430, 720, 30), juce::Justification::centred);
+    g.setFont (font (17.0f, W::medium)); g.setColour (col::label);
+    g.drawFittedText (juce::String::fromUTF8 ("Colle la clé reçue par e-mail après ton achat. Internet est nécessaire une seule fois, "
+                                              "ensuite le plugin marche hors connexion (3 ordinateurs par clé)."),
+                      juce::Rectangle<int> (624, 466, 680, 56), juce::Justification::centred, 2);
+    if (status.isNotEmpty())
+    {
+        g.setFont (font (18.0f, W::semibold));
+        g.setColour (statusOk ? juce::Colour (0xff5fe3a1) : (busy ? col::label : col::pink));
+        g.drawFittedText (status, juce::Rectangle<int> (604, 690, 720, 50), juce::Justification::centred, 2);
     }
 }
