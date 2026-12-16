@@ -36,5 +36,5 @@ cmake --build build --config Release
 
 ## Licence
 
-Logiciel commercial, tous droits réservés (voir `LICENSE`). Essai 14 jours puis clé de licence Gumroad.
+Logiciel gratuit, tous droits réservés (voir `LICENSE`). Le système de licence (essai + clé Gumroad) est désactivé : option CMake `T2F_FREE_EDITION=OFF` pour le réactiver.
 Composants inclus : JUCE (licence Starter), RNNoise (BSD), r8brain-free-src (MIT), polices Barlow (OFL).

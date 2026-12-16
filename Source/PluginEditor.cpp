@@ -537,6 +537,18 @@ void T2FMasterMixEditor::updateLicenseButton()
     lic.refresh();
     const auto st = lic.state();
     const int days = lic.daysLeft();
+    if (t2f::License::freeEdition)
+    {
+        licenseBtn.setEnabled (false);
+        licenseBtn.setTooltip ({});
+        licenseBtn.drawContent = [] (juce::Graphics& g, juce::Rectangle<float> r)
+        {
+            g.setFont (font (16.0f, W::semibold));
+            neonText (g, juce::String::fromUTF8 ("VERSION GRATUITE"), r, juce::Justification::centredLeft, col::cyan, 0.7f);
+        };
+        licenseBtn.repaint();
+        return;
+    }
     licenseBtn.drawContent = [st, days] (juce::Graphics& g, juce::Rectangle<float> r)
     {
         g.setFont (font (16.0f, W::semibold));

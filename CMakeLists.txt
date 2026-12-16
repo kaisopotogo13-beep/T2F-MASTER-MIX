@@ -45,6 +45,8 @@ endif()
 # Boutique (Gumroad) : identifiant du produit et lien d'achat
 set(T2F_GUMROAD_PRODUCT_ID "" CACHE STRING "Identifiant produit Gumroad pour verifier les cles")
 set(T2F_STORE_URL "" CACHE STRING "Lien de la page d'achat")
+# Version gratuite : tout est débloqué, pas d'essai ni de clé (mettre OFF pour la version payante)
+option(T2F_FREE_EDITION "Plugin gratuit, sans licence" ON)
 
 juce_add_binary_data(T2FAssets SOURCES
     Assets/knob_silver.png
@@ -91,7 +93,8 @@ target_compile_definitions(T2FMasterMix PUBLIC
     JUCE_DISPLAY_SPLASH_SCREEN=0
     R8B_PFFFT=0
     T2F_GUMROAD_PRODUCT_ID="${T2F_GUMROAD_PRODUCT_ID}"
-    T2F_STORE_URL="${T2F_STORE_URL}")
+    T2F_STORE_URL="${T2F_STORE_URL}"
+    T2F_FREE_EDITION=$<BOOL:${T2F_FREE_EDITION}>)
 
 target_link_libraries(T2FMasterMix
     PRIVATE

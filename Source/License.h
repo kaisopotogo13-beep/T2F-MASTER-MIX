@@ -11,6 +11,9 @@
 #ifndef T2F_GUMROAD_PRODUCT_ID
  #define T2F_GUMROAD_PRODUCT_ID ""
 #endif
+#ifndef T2F_FREE_EDITION
+ #define T2F_FREE_EDITION 0
+#endif
 #ifndef T2F_STORE_URL
  #define T2F_STORE_URL ""
 #endif
@@ -33,8 +36,9 @@ namespace t2f
 
         static License& get() { static License l; return l; }
 
-        State state() const noexcept { return st.load(); }
-        bool canProcess() const noexcept { return st.load() != State::expired; }
+        static constexpr bool freeEdition = T2F_FREE_EDITION != 0;
+        State state() const noexcept { return freeEdition ? State::licensed : st.load(); }
+        bool canProcess() const noexcept { return freeEdition || st.load() != State::expired; }
         int daysLeft() const noexcept { return left.load(); }
         juce::String key() const { const juce::ScopedLock sl (lock); return licKey; }
         static juce::String storeUrl() { return T2F_STORE_URL; }
@@ -76,6 +80,7 @@ namespace t2f
         // rafraîchit l'état (appelé régulièrement par l'interface)
         void refresh()
         {
+            if (freeEdition) return;
             const juce::ScopedLock sl (lock);
             auto& f = file();
             const auto k = f.getValue ("key");

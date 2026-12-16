@@ -227,7 +227,10 @@ int main (int argc, char** argv)
         }
     }
 
-    // 6) Licence : essai actif, mauvaise clé refusée, accès VIP accepté
+    // 6) Licence : essai actif, mauvaise clé refusée, accès VIP accepté (version payante seulement)
+    if (t2f::License::freeEdition)
+        check (t2f::License::get().canProcess(), "Version gratuite : tout est débloqué");
+    else
     {
         auto& lic = t2f::License::get();
         lic.refresh();
