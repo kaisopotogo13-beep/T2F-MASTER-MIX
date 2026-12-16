@@ -73,9 +73,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     F (pid::formant,     "Formant Shift", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f, fmtSemi);
     C (pid::satMode,     "Saturation Mode", satModes, 0);
     F (pid::satDrive,    "Saturation Drive", pct, 15.0f, fmtPct);
-    F (pid::reverbMix,   "Lush Reverb", pct, 14.0f, fmtPct);
+    F (pid::reverbMix,   "Lush Reverb", pct, 9.0f, fmtPct);
     F (pid::spaceSize,   "Dimension Size", pct, 50.0f, fmtPct);
-    F (pid::spaceDelay,  "Dimension Delay", pct, 10.0f, fmtPct);
+    F (pid::spaceDelay,  "Dimension Delay", pct, 6.0f, fmtPct);
     F (pid::spaceWidth,  "Space Width", pct, 70.0f, fmtPct);
     F (pid::dblVoices,   "Doubler Voices", NormalisableRange<float> (0.0f, 4.0f, 1.0f), 0.0f, fmtVoices);
     F (pid::dblSpread,   "Doubler Stereo Spread", pct, 60.0f, fmtPct);
