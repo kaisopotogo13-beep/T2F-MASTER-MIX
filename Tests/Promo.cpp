@@ -28,6 +28,7 @@ namespace
         bool bypassBefore = false;              // AVANT = son d'origine (bypass)
         bool repeat = false;
         bool showAi = false;
+        bool useStart = false;
         bool triple = false;                    // brute / avec T2F / avec T2F + prod (même phrase 3 fois)                    // APRÈS rejoue exactement la même phrase
         std::function<void (T2FMasterMixProcessor&, double /*t*/, double /*dur*/)> automate;
         int kind = 0;                           // 0 module, 1 intro, 2 outro, 3 preset
@@ -215,7 +216,39 @@ int promoMain (const char* voicePath, const char* outDir)
     { Section s; s.kind = 2; s.dur = 7.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
       s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
 
-    if (std::getenv ("T2F_PROMO_MODES") != nullptr)
+    if (std::getenv ("T2F_PROMO_AD") != nullptr)
+    {
+        S.clear();
+        { Section s; s.kind = 1; s.dur = 3.5; s.abSplit = false; s.useStart = true; s.preset = 0;
+          s.title = juce::String::fromUTF8 ("TA VOIX SONNE AMATEUR ?"); s.subtitle = juce::String::fromUTF8 ("Écoute la différence.");
+          s.tag = juce::String::fromUTF8 ("AVANT  ➜  APRÈS  •  1 CLIC");
+          s.automate = [] (T2FMasterMixProcessor& p, double, double) { setP (p, pid::bypass, 1.0f); }; S.push_back (s); }
+        const char* ab[][2] = { { "Rap FR - Drill Sombre", "Preset Drill Sombre" }, { "Rap FR - Afro Mélodique", "Preset Afro Mélodique" } };
+        const juce::StringArray nm = T2FMasterMixProcessor::presetNames();
+        for (auto& a : ab)
+        {
+            Section s; s.kind = 4; s.dur = 7.8; s.repeat = true; s.bypassBefore = true; s.useStart = true;
+            s.preset = juce::jmax (0, nm.indexOf (juce::String::fromUTF8 (a[0])));
+            s.title = juce::String::fromUTF8 ("AVANT / APRÈS"); s.subtitle = juce::String::fromUTF8 (a[1]);
+            s.automate = [] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::bypass, t < d * 0.5 ? 1.0f : 0.0f); };
+            S.push_back (s);
+        }
+        { Section s; s.kind = 4; s.dur = 7.8; s.repeat = true; s.showAi = true; s.preset = 0; s.abSplit = false;
+          s.title = "AI FX"; s.subtitle = juce::String::fromUTF8 ("Sans effets  ➜  l'IA ajoute backverb, écho, stutter");
+          s.automate = [] (T2FMasterMixProcessor& p, double t, double d)
+          {
+              setP (p, pid::bypass, 0.0f); setP (p, pid::aiOn, 1.0f); setP (p, pid::aiRate, 1.0f); setP (p, pid::aiAmount, 65.0f);
+              setP (p, pid::bvLength, 2.0f); setP (p, pid::bvLevel, 80.0f); setP (p, pid::ecDiv, 7.0f); setP (p, pid::ecLevel, 85.0f);
+              setP (p, pid::stFx, 1.0f); setP (p, pid::stLevel, 65.0f);
+              const float on = t >= d * 0.5 - t2f::dsp::AiFx::lookSec ? 1.0f : 0.0f;   // l'IA décide 2 s en avance
+              setP (p, pid::bvOn, on); setP (p, pid::ecOn, on); setP (p, pid::stOn, on); setP (p, pid::rvOn, 0.0f);
+          };
+          S.push_back (s); }
+        { Section s; s.kind = 2; s.dur = 5.0; s.abSplit = false; s.useStart = true; s.preset = 0; s.title = "T2F MASTER MIX";
+          s.tag = juce::String::fromUTF8 ("100 % GRATUIT");
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+    }
+    else if (std::getenv ("T2F_PROMO_MODES") != nullptr)
     {
         S.clear();
         { Section s; s.kind = 1; s.dur = 4.0; s.abSplit = false; s.title = "AI FX";
@@ -369,7 +402,7 @@ int promoMain (const char* voicePath, const char* outDir)
         if (cursor + sec.dur + 0.5 > vlen / SR) cursor = 15.6;
         static juce::StringArray fixedStarts = juce::StringArray::fromTokens (std::getenv ("T2F_STARTS") ? std::getenv ("T2F_STARTS") : "", ",", "");
         static int fixedIdx = 0;
-        if ((sec.triple || sec.showAi) && fixedIdx < fixedStarts.size()) cursor = fixedStarts[fixedIdx++].getDoubleValue();
+        if ((sec.triple || sec.showAi || sec.useStart) && fixedIdx < fixedStarts.size()) cursor = fixedStarts[fixedIdx++].getDoubleValue();
         else if (sec.showAi && fixedStarts.size() > 0) cursor = fixedStarts[fixedStarts.size() - 1].getDoubleValue();
         else
         while (loudAt (cursor) < 0.02f && cursor < vlen / SR - sec.dur - 1) cursor += 0.25;
@@ -553,17 +586,27 @@ int promoMain (const char* voicePath, const char* outDir)
             else if (sec.kind == 1)
             {
                 g.setFont (font (40, W::semibold));
-                neonText (g, juce::String::fromUTF8 ("20 modules  •  39 presets  •  AI Assist"), { 0, 1390, (float) VW, 60 }, juce::Justification::centred, col::cyan, appear);
+                neonText (g, sec.tag.isNotEmpty() ? juce::String::fromUTF8 ("100 % GRATUIT  •  Windows & Mac") : juce::String::fromUTF8 ("20 modules  •  39 presets  •  AI Assist"), { 0, 1390, (float) VW, 60 }, juce::Justification::centred, col::cyan, appear);
             }
             else if (sec.kind == 2)
             {
                 neonTitle (g, "T2F MASTER MIX", { 30, 260, (float) VW - 60, 130 }, 92.0f, col::cyan);
                 g.setFont (font (36, W::medium)); g.setColour (col::text);
                 g.drawFittedText (juce::String::fromUTF8 ("Nettoyage • Auto-tune • Effets • Mastering\nTout dans un seul plugin"), juce::Rectangle<int> (60, 400, VW - 120, 110), juce::Justification::centred, 2);
+                if (sec.tag.isNotEmpty())
+                {
+                    g.setFont (font (84, W::bold));
+                    neonText (g, sec.tag, { 0, 1330, (float) VW, 100 }, juce::Justification::centred, col::pink, 0.6f + 0.4f * (float) std::abs (std::sin (t * 4.0)));
+                    g.setFont (font (34, W::semibold)); g.setColour (col::text);
+                    g.drawText (juce::String::fromUTF8 ("VST3 • AU • Windows • Mac  —  lien en bio"), juce::Rectangle<float> (0, 1440, (float) VW, 50), juce::Justification::centred);
+                }
+                else
+                {
                 g.setFont (font (40, W::bold));
                 neonText (g, juce::String::fromUTF8 ("VST3  •  AU  •  WINDOWS  •  MAC"), { 0, 1380, (float) VW, 60 }, juce::Justification::centred, col::pink);
                 g.setFont (font (30, W::medium)); g.setColour (col::label);
                 g.drawText (juce::String::fromUTF8 ("FL Studio • Ableton • Logic • Cubase • Reaper"), juce::Rectangle<float> (0, 1450, (float) VW, 50), juce::Justification::centred);
+                }
             }
 
             // ---- onde sonore néon (ce que l'on entend)
@@ -615,6 +658,18 @@ int promoMain (const char* voicePath, const char* outDir)
         juce::WavAudioFormat wav;
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (wf), SR, 2, 24, {}, 0));
         w->writeFromAudioSampleBuffer (out, 0, nOut);
+        if (sec.showAi)
+        {
+            // effets placés par l'IA, en temps de la scène (pour les surimpressions de la vidéo)
+            t2f::dsp::AiFx::Display d;
+            proc->getAiDisplay (d);
+            const int Lpre = L - (int) std::round (t2f::dsp::AiFx::lookSec * SR);
+            juce::String txt;
+            for (auto& m : d.marks)
+                if (m.type >= 0)
+                    txt << m.type << " " << (int) (s0 + m.a - Lpre - sStart) << " " << (int) (s0 + m.b - Lpre - sStart) << "\n";
+            juce::File (juce::String (outDir) + "/scene_" + juce::String ((int) si).paddedLeft ('0', 2) + "_marks.txt").replaceWithText (txt);
+        }
         std::printf ("scène %2d  %-34s %.1f s  (voix %.3f s)\n", (int) si, sec.title.toRawUTF8(), sec.dur, start);
         std::fflush (stdout);
         videoT += sec.dur;

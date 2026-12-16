@@ -157,7 +157,7 @@ namespace t2f::dsp
             const float dyn = juce::jlimit (0.0f, 1.0f, (ratioDb + 9.0f) / 6.0f);
             const float targetMud = -amount * (2.0f + 4.0f * dyn);
             mudGainDb += 0.2f * (targetMud - mudGainDb);
-            presGainDb = amount * 3.5f;
+            presGainDb = amount * 5.5f;
             for (auto& s : ch)
             {
                 setCoefs (s.hp1, [&] (Biquad& b) { b.highpass (sr, hpFreq, 0.54119610); });
@@ -188,18 +188,19 @@ namespace t2f::dsp
         {
             sr = sampleRate; grFast = grSlow = 0.0f; held = 0.0f;
             rms.set (sr, 8.0f, 8.0f);   // vrai détecteur RMS (puissance moyennée ~8 ms)
+            lvlRef = -24.0f; refCoef = timeCoef (sr, 2500.0f);
         }
 
         void setParams (float amount01, float ratio_, float attackMs, float releaseMs)
         {
             amount = amount01;
-            thr = -6.0f - 34.0f * amount01;
+            thr = -6.0f - 34.0f * amount01;   // remplacé en continu par le seuil automatique
             ratio = ratio_;
             aA = timeCoef (sr, attackMs);
             aRf = timeCoef (sr, releaseMs);
             aRs = timeCoef (sr, releaseMs * 5.0f);
             // compensation : 60 % de la réduction obtenue sur un signal à -18 dBFS
-            makeupDb = amount01 > 0.0f ? 0.6f * staticGr (-18.0f) : 0.0f;
+            makeupDb = amount01 > 0.0f ? 0.6f * (8.0f - 3.0f + 16.0f * amount01) * (1.0f - 1.0f / std::max (1.01f, ratio_)) : 0.0f;
         }
 
         void process (float* const* data, int numCh, int n) noexcept
@@ -212,6 +213,10 @@ namespace t2f::dsp
                 float d = 0.0f;
                 for (int c = 0; c < numCh; ++c) d = std::max (d, data[c][i] * data[c][i]);
                 const float lvl = 0.5f * gainToDb (rms.process (d), -240.0f);
+                // seuil automatique : suit le niveau moyen de la voix, la compression
+                // est donc la même que tu chantes fort ou doucement (comme un ingé qui règle le seuil)
+                if (lvl > lvlRef - 18.0f && lvl > -70.0f) lvlRef = lvl + refCoef * (lvlRef - lvl);
+                thr = juce::jlimit (-50.0f, -6.0f, lvlRef + 3.0f - 16.0f * amount);
                 const float gr = amount > 0.0f ? staticGr (lvl) : 0.0f;
 
                 if (gr > grFast) grFast = gr + aA * (grFast - gr);
@@ -233,6 +238,7 @@ namespace t2f::dsp
         float grDb = 0.0f;
 
     private:
+        float lvlRef = -24.0f, refCoef = 0.9999f;
         float staticGr (float x) const
         {
             const float knee = 8.0f, d = x - thr;
@@ -363,7 +369,7 @@ namespace t2f::dsp
         {
             if (std::abs (amount01 - last) < 1.0e-4f) return;
             last = amount01;
-            for (auto& c : ch) { Biquad t; t.highShelf (sr, 11000.0, 0.6, amount01 * 6.0); c.shelf.b0 = t.b0; c.shelf.b1 = t.b1; c.shelf.b2 = t.b2; c.shelf.a1 = t.a1; c.shelf.a2 = t.a2; }
+            for (auto& c : ch) { Biquad t; t.highShelf (sr, 8500.0, 0.6, amount01 * 8.0); c.shelf.b0 = t.b0; c.shelf.b1 = t.b1; c.shelf.b2 = t.b2; c.shelf.a1 = t.a1; c.shelf.a2 = t.a2; }
             exciter = amount01 * 0.35f;
         }
         void process (float* const* data, int numCh, int n) noexcept
