@@ -110,20 +110,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     C (pid::bvLength,    "Backverb Longueur", ecDivisions(), 5);
     F (pid::bvDecay,     "Backverb Taille", pct, 55.0f, fmtPct);
     F (pid::bvTone,      "Backverb Couleur", pct, 50.0f, fmtPct);
-    F (pid::bvLevel,     "Backverb Niveau", pct, 60.0f, fmtPct);
+    F (pid::bvLevel,     "Backverb Niveau", pct, 75.0f, fmtPct);
     B (pid::rvOn,        "Reverse", false);
     C (pid::rvMode,      "Reverse Mode", rvModes(), 0);
     C (pid::rvLength,    "Reverse Longueur", rvLengths(), 0);
     C (pid::rvPosition,  "Reverse Position", rvPositions(), 0);
     F (pid::rvReverb,    juce::String::fromUTF8 ("Reverse Réverb"), pct, 35.0f, fmtPct);
-    F (pid::rvLevel,     "Reverse Niveau", pct, 55.0f, fmtPct);
+    F (pid::rvLevel,     "Reverse Niveau", pct, 60.0f, fmtPct);
     B (pid::ecOn,        juce::String::fromUTF8 ("Écho"), true);
     C (pid::ecMode,      juce::String::fromUTF8 ("Écho Mode"), ecModes(), 0);
     B (pid::ecSync,      juce::String::fromUTF8 ("Écho Sync tempo"), true);
     C (pid::ecDiv,       juce::String::fromUTF8 ("Écho Division"), ecDivisions(), 7);
     F (pid::ecTimeMs,    juce::String::fromUTF8 ("Écho Temps libre"), skewed (10.0f, 2000.0f, 300.0f), 375.0f, fmtMs);
     F (pid::ecFeedback,  juce::String::fromUTF8 ("Écho Feedback"), NormalisableRange<float> (0.0f, 95.0f, 0.1f), 40.0f, fmtPct);
-    F (pid::ecLevel,     juce::String::fromUTF8 ("Écho Niveau"), pct, 50.0f, fmtPct);
+    F (pid::ecLevel,     juce::String::fromUTF8 ("Écho Niveau"), pct, 85.0f, fmtPct);
     B (pid::ecPingPong,  juce::String::fromUTF8 ("Écho Ping-Pong"), true);
     F (pid::ecLowCut,    juce::String::fromUTF8 ("Écho Coupe-bas"), skewed (20.0f, 2000.0f, 300.0f), 300.0f, fmtHz, true);
     F (pid::ecHighCut,   juce::String::fromUTF8 ("Écho Coupe-haut"), skewed (1000.0f, 20000.0f, 6000.0f), 6500.0f, fmtHz, true);
@@ -136,7 +136,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
        [] (float v, int) { return String (roundToInt (v)) + " x"; });
     F (pid::stDecay,     "Stutter Feedback", pct, 65.0f, fmtPct);
     C (pid::stFx,        "Stutter FX", stFxs(), 0);
-    F (pid::stLevel,     "Stutter Niveau", pct, 50.0f, fmtPct);
+    F (pid::stLevel,     "Stutter Niveau", pct, 70.0f, fmtPct);
 
     return layout;
 }

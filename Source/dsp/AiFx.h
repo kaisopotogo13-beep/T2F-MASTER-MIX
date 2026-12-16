@@ -68,7 +68,7 @@ namespace t2f::dsp
             t = 0; hopCount = 0; e2 = 0;
             inPhrase = false; silence = 1000000; activeHops = 0;
             speechRef = -50.0f; floorDb = -80.0f; prevDb.fill (-100.0f);
-            phraseIdx = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
+            phraseIdx = 0; lastFx = -(1LL << 40); stCount = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
             { const juce::SpinLock::ScopedLockType sl (logLock); marks.fill ({}); envHist.fill (0.0f); markW = 0; outNow = 0; inNow = 0; }
             duck.env = 0; wow = 0; crushHold[0] = crushHold[1] = 0; crushCount = 0;
         }
@@ -103,7 +103,7 @@ namespace t2f::dsp
             const float targetEc = st.ecSync ? (float) (beat * ecDivBeats[juce::jlimit (0, 13, st.ecDiv)])
                                              : (float) (sr * st.ecMs * 0.001);
             const float ecTarget = juce::jlimit (8.0f, (float) (sr * 4.0), targetEc);
-            const float ecGain = st.ecOn ? st.ecLevel * st.amount * 2.0f : 0.0f;
+            const float ecGain = st.ecOn ? std::min (fxCeil, fxCeil * st.ecLevel * st.amount * 2.0f) : 0.0f;
             const float fb = juce::jlimit (0.0f, 0.95f, st.ecFb);
             const float tc = timeCoef (sr, 60.0f);
             const int crushN = std::max (1, (int) (sr / 11025.0));
@@ -168,7 +168,7 @@ namespace t2f::dsp
                 {
                     const float lv = std::abs (0.5f * (dl + dr));
                     duck.env = lv > duck.env ? lv + duck.aA * (duck.env - lv) : lv + duck.aR * (duck.env - lv);
-                    eg *= 1.0f / (1.0f + 8.0f * duck.env);
+                    eg *= 1.0f / (1.0f + 4.0f * duck.env);
                 }
                 data[0][i] = dl + tlv * eg;
                 if (numCh > 1) data[1][i] = dr + trv * eg;
@@ -181,6 +181,11 @@ namespace t2f::dsp
     private:
         //------------------------------------------------------------------
         double beatSec() const noexcept { return 60.0 / tempo; }
+
+        // niveau d'un effet par rapport à la voix : au maximum le niveau de la voix
+        // (volume 100 % + intensité 50 %), jamais au-dessus ; réglages d'usine ≈ -4 dB sous la voix
+        static constexpr float fxCeil = 1.0f;
+        float fxGain (float level) const noexcept { return std::min (fxCeil, fxCeil * level * st.amount * 2.0f); }
 
         bool rateAllows (int idx) const noexcept
         {
@@ -241,7 +246,7 @@ namespace t2f::dsp
             const double b = beatSec();
             // backverb
             const double bvLen = std::min (preMax, b * ecDivBeats[juce::jlimit (0, 13, st.bvLen)]);
-            startJob.bv = st.bvOn && gapBefore >= 0.12 && ! (st.rate == 0 && gapBefore < std::min (0.35, bvLen * 0.5));
+            startJob.bv = st.bvOn && gapBefore >= 0.12 && ! (st.rate == 0 && gapBefore < std::min (0.45, bvLen * 0.5));
             startJob.bvLen = (int) (bvLen * sr);
             // reverse « montée avant la phrase »
             const double rvLen = std::min (0.6, rvBeats[juce::jlimit (0, 4, st.rvLen)] > 0 ? b * rvBeats[st.rvLen] : 0.35);
@@ -254,7 +259,11 @@ namespace t2f::dsp
             startJob.stLen = (int) (sl * sr); startJob.stReps = reps;
             startJob.st = st.stOn && st.stTarget != 0 && reps >= 1 && gapBefore >= 0.12
                           && ! (st.rate == 0 && gapBefore < sl * reps * 0.6);
+            // pas d'effets collés les uns aux autres : l'IA laisse respirer (2 mesures en Auto)
+            if (! spaced (start)) startJob.bv = startJob.rv = startJob.st = false;
+            if (st.rate == 0 && startJob.bv && startJob.st) startJob.st = false;
             startJob.active = startJob.bv || startJob.rv || startJob.st;
+            if (startJob.active) lastFx = start;
             startJob.readyAt = start + std::max ({ (long long) (0.16 * sr), (long long) startJob.rvLen, (long long) startJob.stLen }) + 64;
         }
 
@@ -290,10 +299,19 @@ namespace t2f::dsp
                     doSt = doSt && ! doEcho && ! (canRev && doRev);
                 }
             }
+            if (! spaced (endJob.end)) return;
+            if (st.rate == 0 && doSt && (doEcho || (doRev && st.rvMode == 0)) && (++stCount % 3) != 0) doSt = false;   // le stutter reste rare
+            if (doEcho || doRev || doSt) lastFx = endJob.end;
             if (doEcho) addMark (2, endJob.ws, endJob.end + (long long) (2.0 * ecTime));
             if (doEcho) scheduleSend (st.ecMode == 1 ? std::max (endJob.pStart, endJob.end - (long long) (sr * 1.2)) : endJob.ws, endJob.end);
             if (doRev) renderReverseEnd();
             if (doSt) renderStutter (endJob.end - stSlice(), stSlice(), endJob.end, false);
+        }
+
+        bool spaced (long long at) const noexcept
+        {
+            const double beats = st.rate == 0 ? 4.0 : 2.0;
+            return (double) (at - lastFx) >= beats * beatSec() * sr;
         }
 
         int stSlice() const noexcept { return (int) (std::min (0.3, beatSec() * stDivBeats[juce::jlimit (0, 7, st.stDiv)]) * sr); }
@@ -370,7 +388,7 @@ namespace t2f::dsp
             const int len = (int) std::max<long long> (16, b - a);
             const float pk = peakOf (a, len);
             const int total = renderReversed (a, len, st.rvVerb);
-            const float gain = pk / tmpPeak (total) * st.rvLevel * st.amount * 2.0f;
+            const float gain = pk / tmpPeak (total) * fxGain (st.rvLevel);
             long long dest;
             if (st.rvMode == 1)
             {
@@ -403,7 +421,7 @@ namespace t2f::dsp
             if (before) while (reps > 1 && (double) len * reps > preMax * sr) --reps;
             addMark (3, before ? anchor - (long long) reps * len : anchor, before ? anchor : anchor + (long long) reps * len);
             const float pk = peakOf (a, len);
-            const float base = st.stLevel * st.amount * 2.0f;
+            const float base = fxGain (st.stLevel);
             const int fade = std::max (8, (int) (sr * 0.003));
             float lp[2] { 0, 0 };
             for (int k = 0; k < reps; ++k)
@@ -455,7 +473,7 @@ namespace t2f::dsp
                 const int len = startJob.rvLen;
                 const float pk = peakOf (s0, len);
                 const int total = renderReversed (s0, len, st.rvVerb);
-                const float gain = pk / tmpPeak (total) * st.rvLevel * st.amount * 2.0f;
+                const float gain = pk / tmpPeak (total) * fxGain (st.rvLevel);
                 const int fo = (int) (sr * 0.006);
                 for (int i = 0; i < total; ++i)
                 {
@@ -513,7 +531,7 @@ namespace t2f::dsp
             if (bvJob.done < total) return;
 
             const float opk = tmpPeak (total);
-            float gain = bvJob.pk / opk * st.bvLevel * st.amount * 2.0f * 0.9f;
+            float gain = bvJob.pk / opk * fxGain (st.bvLevel);
             if (mode == 1) gain *= 0.8f;
             const int fadeIn = std::max (1, mode == 1 ? total : mode == 4 ? total / 12 : total / 4);
             const int cut = (int) (sr * (mode == 4 ? 0.002 : 0.006));
@@ -574,6 +592,7 @@ namespace t2f::dsp
         Settings st;
         double sr = 48000.0, tempo = 120.0;
         int L = 0, hop = 240, hopCount = 0, histPos = 0, activeHops = 0, phraseIdx = 0, autoAlt = 0, crushCount = 0;
+        long long lastFx = -(1LL << 40); int stCount = 0;
         long long t = 0, mask = 0, phraseStart = 0, lastOnset = 0, lastActive = 0, silence = 1000000, silenceBefore = 0;
         std::array<std::vector<float>, 2> inR, wet;
         std::vector<float> dryG, sendG, tmpL, tmpR;

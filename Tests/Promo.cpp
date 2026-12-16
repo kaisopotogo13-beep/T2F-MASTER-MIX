@@ -234,12 +234,12 @@ int promoMain (const char* voicePath, const char* outDir)
             S.push_back (s);
         }
         { Section s; s.kind = 4; s.dur = 7.8; s.repeat = true; s.showAi = true; s.preset = 0; s.abSplit = false;
-          s.title = "AI FX"; s.subtitle = juce::String::fromUTF8 ("Sans effets  ➜  l'IA ajoute backverb, écho, stutter");
+          s.title = "AI FX"; s.subtitle = juce::String::fromUTF8 ("Même phrase : sans effets  ➜  avec AI FX");
           s.automate = [] (T2FMasterMixProcessor& p, double t, double d)
           {
-              setP (p, pid::bypass, 0.0f); setP (p, pid::aiOn, 1.0f); setP (p, pid::aiRate, 1.0f); setP (p, pid::aiAmount, 65.0f);
-              setP (p, pid::bvLength, 2.0f); setP (p, pid::bvLevel, 80.0f); setP (p, pid::ecDiv, 7.0f); setP (p, pid::ecLevel, 85.0f);
-              setP (p, pid::stFx, 1.0f); setP (p, pid::stLevel, 65.0f);
+              setP (p, pid::bypass, 0.0f); setP (p, pid::aiOn, 1.0f); setP (p, pid::aiRate, 1.0f); setP (p, pid::aiAmount, 50.0f);
+              setP (p, pid::bvLength, 2.0f); setP (p, pid::ecDiv, 7.0f);
+              setP (p, pid::stFx, 1.0f);
               const float on = t >= d * 0.5 - t2f::dsp::AiFx::lookSec ? 1.0f : 0.0f;   // l'IA décide 2 s en avance
               setP (p, pid::bvOn, on); setP (p, pid::ecOn, on); setP (p, pid::stOn, on); setP (p, pid::rvOn, 0.0f);
           };
