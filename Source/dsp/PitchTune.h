@@ -38,6 +38,7 @@ namespace t2f::dsp
             activeSm.reset (sr, 0.03); activeSm.setCurrentAndTargetValue (0.0f);
             detectedHz = 0.0f; noteName = -1;
             level.set (sr, 5.0f, 100.0f);
+            recW = recR = 0; lastRec = Rec(); lastF = 0.0f; histN = 0; curNote = -1.0f; unvoicedRun = 0;
         }
 
         int getLatency() const noexcept { return latency; }
@@ -51,6 +52,7 @@ namespace t2f::dsp
             for (auto& b : aa) b.reset();
             t = 0; detW = 0; detNew = 0; decCount = 0; curRead = 0; nextSynth = 0.0; anaMark = 0.0;
             voiced = false; ratio = ratioTarget = 1.0f; period = sr * 0.006;
+            recW = recR = 0; lastRec = Rec(); lastF = 0.0f; histN = 0; curNote = -1.0f; unvoicedRun = 0;
         }
 
         // amount 0..1 (vitesse/force de correction), scaleIndex 0 = OFF, 1 = chromatique,
@@ -80,10 +82,17 @@ namespace t2f::dsp
                 lvl = level.process (std::abs (mono));
                 feedDetector (mono);
 
+                const long long oRead = t - latency;
+                // --- hauteur mesurée AU MÊME ENDROIT que le son lu (pas en avance)
+                while (recR != recW && recs[(size_t) (recR & (recSize - 1))].time <= oRead + tMax / 2)
+                {
+                    const auto& r = recs[(size_t) (recR & (recSize - 1))];
+                    voiced = r.voiced; period = r.period; ratioTarget = r.ratio;
+                    ++recR;
+                }
                 // --- lissage du rapport de correction
                 ratio = ratioTarget + ratioCoef * (ratio - ratioTarget);
 
-                const long long oRead = t - latency;
                 curRead = oRead;
                 const float act = activeSm.getNextValue();
                 if (act > 0.0f || activeSm.isSmoothing())
@@ -156,35 +165,80 @@ namespace t2f::dsp
             int best = -1;
             for (int tau = lo; tau <= hi; ++tau)
             {
-                if (yin[(size_t) tau] < 0.15f)
+                if (yin[(size_t) tau] < 0.2f)
                 {
                     while (tau + 1 <= hi && yin[(size_t) tau + 1] < yin[(size_t) tau]) ++tau;
                     best = tau; break;
                 }
             }
-            if (best < 0 || ! loud)
+            if (best < 0)   // pas de creux net : minimum global s'il reste fiable
             {
-                voiced = false; detectedHz = 0.0f; noteName = -1;
-                ratioTarget = 1.0f; correctionCents = 0.0f;
-                period = sr * 0.006;
-                return;
+                int gm = lo; for (int tau = lo; tau <= hi; ++tau) if (yin[(size_t) tau] < yin[(size_t) gm]) gm = tau;
+                if (yin[(size_t) gm] < 0.35f && gm > lo && gm < hi) best = gm;
             }
-            // interpolation parabolique
-            const float a = yin[(size_t) best - 1], b = yin[(size_t) best], c = yin[(size_t) best + 1];
-            const float den = a - 2.0f * b + c;
-            const float frac = std::abs (den) > 1.0e-9f ? 0.5f * (a - c) / den : 0.0f;
-            const float tauF = (float) best + juce::jlimit (-0.5f, 0.5f, frac);
-            const float f = (float) srDec / tauF;
-            voiced = true;
-            detectedHz = f;
-            period = sr / f;
+            const long long centerT = t - (long long) (detW - (start + (W + std::max (best, 0)) / 2)) * decim;
+            float f = 0.0f;
+            if (best >= 0 && loud)
+            {
+                // interpolation parabolique
+                const float a = yin[(size_t) best - 1], b = yin[(size_t) best], c = yin[(size_t) best + 1];
+                const float den = a - 2.0f * b + c;
+                const float frac = std::abs (den) > 1.0e-9f ? 0.5f * (a - c) / den : 0.0f;
+                f = (float) srDec / ((float) best + juce::jlimit (-0.5f, 0.5f, frac));
+            }
+            decide (f, centerT);
+        }
 
-            if (! tuning) { ratioTarget = 1.0f; noteName = -1; correctionCents = 0.0f; return; }
-            const float midi = 69.0f + 12.0f * std::log2 (f / 440.0f);
-            const float target = quantize (midi);
-            noteName = ((int) std::round (target) % 12 + 12) % 12;
-            correctionCents = (target - midi) * 100.0f;
-            ratioTarget = std::pow (2.0f, (target - midi) / 12.0f);
+        // Décision : anti-erreurs d'octave, maintien sur les micro-coupures,
+        // hystérésis de note (pas de « vibrato » parasite entre deux notes)
+        void decide (float f, long long when) noexcept
+        {
+            Rec r; r.time = when;
+            if (f > 0.0f)
+            {
+                // erreur d'octave isolée : on la ramène vers la hauteur précédente
+                if (lastF > 0.0f)
+                {
+                    const float q = f / lastF;
+                    if (q > 1.8f && q < 2.2f) f *= 0.5f;
+                    else if (q > 0.45f && q < 0.56f) f *= 2.0f;
+                }
+                lastF = f; unvoicedRun = 0;
+                const float midi = 69.0f + 12.0f * std::log2 (f / 440.0f);
+                // médiane sur 3 mesures
+                hist[2] = hist[1]; hist[1] = hist[0]; hist[0] = midi;
+                if (histN < 3) ++histN;
+                float m = midi;
+                if (histN == 3) m = std::max (std::min (hist[0], hist[1]), std::min (std::max (hist[0], hist[1]), hist[2]));
+                detectedHz = 440.0f * std::pow (2.0f, (m - 69.0f) / 12.0f);
+                r.voiced = true; r.period = (float) (sr / detectedHz);
+                if (tuning)
+                {
+                    float target = quantize (m);
+                    // hystérésis : on garde la note actuelle tant qu'on n'est pas nettement plus près d'une autre
+                    if (curNote > 0.0f && target != curNote && std::abs (m - curNote) < std::abs (m - target) + 0.12f) target = curNote;
+                    curNote = target;
+                    noteName = ((int) std::round (target) % 12 + 12) % 12;
+                    correctionCents = (target - m) * 100.0f;
+                    // correction limitée à ±3 demi-tons (au-delà c'est une erreur de mesure)
+                    r.ratio = std::pow (2.0f, juce::jlimit (-3.0f, 3.0f, target - midi) / 12.0f);
+                }
+                else { r.ratio = 1.0f; noteName = -1; correctionCents = 0.0f; }
+            }
+            else
+            {
+                // micro-coupure (consonne, souffle) : on garde la correction 25 ms
+                if (++unvoicedRun * 64 * decim < (int) (0.025 * sr) && lastRec.voiced) { r = lastRec; r.time = when; }
+                else
+                {
+                    r.voiced = false; r.ratio = 1.0f; r.period = (float) (sr * 0.006);
+                    detectedHz = 0.0f; noteName = -1; correctionCents = 0.0f;
+                    lastF = 0.0f; histN = 0; curNote = -1.0f;
+                }
+            }
+            lastRec = r;
+            recs[(size_t) (recW & (recSize - 1))] = r; ++recW;
+            if (recW - recR > recSize - 2) ++recR;
         }
 
         float quantize (float midi) const noexcept
@@ -250,6 +304,13 @@ namespace t2f::dsp
             nextSynth += T / r;
         }
 
+        struct Rec { long long time = 0; float period = 300.0f, ratio = 1.0f; bool voiced = false; };
+        static constexpr int recSize = 256;
+        std::array<Rec, recSize> recs {};
+        Rec lastRec;
+        long long recW = 0, recR = 0;
+        float lastF = 0.0f, hist[3] {}, curNote = -1.0f;
+        int histN = 0, unvoicedRun = 0;
         struct Chan { std::vector<float> in, acc; };
         std::array<Chan, 2> ch;
         std::vector<float> wsum, detBuf, yin;

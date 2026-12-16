@@ -3,6 +3,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../Source/PluginEditor.h"
 #include <cstdio>
+#include <cstdlib>
 #ifdef _WIN32
  #define popen _popen
  #define pclose _pclose
@@ -25,6 +26,8 @@ namespace
         int preset = 0;
         bool abSplit = true;                    // AVANT / APRÈS au milieu
         bool bypassBefore = false;              // AVANT = son d'origine (bypass)
+        bool repeat = false;
+        bool triple = false;                    // brute / avec T2F / avec T2F + prod (même phrase 3 fois)                    // APRÈS rejoue exactement la même phrase
         std::function<void (T2FMasterMixProcessor&, double /*t*/, double /*dur*/)> automate;
         int kind = 0;                           // 0 module, 1 intro, 2 outro, 3 preset
     };
@@ -144,21 +147,24 @@ int promoMain (const char* voicePath, const char* outDir)
     auto knobTo = [] (const char* id, float from, float to) {
         return [=] (T2FMasterMixProcessor& p, double t, double d) { setP (p, id, from + (to - from) * ease (ramp (t, d * 0.5, 0.7))); }; };
 
-    { Section s; s.kind = 1; s.dur = 6.0; s.abSplit = false; s.title = "T2F MASTER MIX"; s.subtitle = juce::String::fromUTF8 ("Le nouveau plugin vocal tout-en-un");
+    { Section s; s.kind = 1; s.dur = 6.0; s.abSplit = false; s.title = "T2F MASTER MIX"; s.subtitle = juce::String::fromUTF8 ("Nouvelle version : son pro, zéro artefact");
       s.automate = [] (T2FMasterMixProcessor& p, double, double) { juce::ignoreUnused (p); }; s.preset = 0; S.push_back (s); }
     { Section s; s.dur = 12.0; s.title = juce::String::fromUTF8 ("AVANT / APRÈS"); s.subtitle = juce::String::fromUTF8 ("Ta voix brute, puis la même voix dans T2F Master Mix (preset Lead Vocal)");
       s.bypassBefore = true; s.automate = [] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::bypass, t < d * 0.5 ? 1.0f : 0.0f); };
       s.preset = 0; s.kind = 4; S.push_back (s); }
+    { Section s; s.dur = 10.0; s.title = juce::String::fromUTF8 ("AVANT / APRÈS"); s.subtitle = juce::String::fromUTF8 ("Même test avec le preset Rap FR - Drill Sombre");
+      s.bypassBefore = true; s.automate = [] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::bypass, t < d * 0.5 ? 1.0f : 0.0f); };
+      s.preset = juce::jmax (0, T2FMasterMixProcessor::presetNames().indexOf (juce::String::fromUTF8 ("Rap FR - Drill Sombre"))); s.kind = 4; S.push_back (s); }
 
     mod ("NEURAL DE-NOISE", juce::String::fromUTF8 ("Un réseau de neurones enlève le bruit de la pièce (bruit ajouté pour la démo)"),
          { 20, 244, 503, 220 }, [&] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::dnAmount, 90.0f * ease (ramp (t, d * 0.5, 0.6))); setP (p, pid::heavyCleanse, t > d * 0.5 ? 1.0f : 0.0f); }, 1);
     mod ("DE-REVERB", juce::String::fromUTF8 ("Supprime l'écho d'une pièce qui résonne (salle ajoutée pour la démo)"),
          { 20, 462, 251, 218 }, knobTo (pid::drvAmount, 0, 85), 2);
     mod ("SPECTRAL DE-ESS", juce::String::fromUTF8 ("Adoucit les « S » et les « CH » qui sifflent"),
-         { 200, 250, 330, 210 }, knobTo (pid::deessAmount, 0, 85));
+         { 200, 250, 330, 210 }, knobTo (pid::deessAmount, 0, 70));
     mod ("CLARITY & RESONANCES", juce::String::fromUTF8 ("Enlève la boue et les résonances : la voix passe devant"),
          { 20, 680, 505, 200 }, [&] (T2FMasterMixProcessor& p, double t, double d) { const float k = ease (ramp (t, d * 0.5, 0.7));
-             setP (p, pid::clarity, 90 * k); setP (p, pid::resLow, 70 * k); setP (p, pid::resMid, 60 * k); setP (p, pid::resHigh, 60 * k); });
+             setP (p, pid::clarity, 75 * k); setP (p, pid::resLow, 40 * k); setP (p, pid::resMid, 30 * k); setP (p, pid::resHigh, 40 * k); });
     mod ("AUTO-PITCH", juce::String::fromUTF8 ("Auto-tune intégré : correction douce ou effet à fond"),
          { 1404, 244, 250, 220 }, [&] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::tuneScale, t > d * 0.5 ? 1.0f : 0.0f); setP (p, pid::tuneAmount, 100 * ease (ramp (t, d * 0.5, 0.6))); });
     mod ("FORMANT SHIFT", juce::String::fromUTF8 ("Change le timbre sans changer la note : voix de monstre… ou de chipmunk"),
@@ -166,7 +172,7 @@ int promoMain (const char* voicePath, const char* outDir)
              const float f = t < d * 0.2 ? 0.0f : t < d * 0.58 ? -7.0f * ease (ramp (t, d * 0.2, 0.5)) : -7.0f + 14.0f * ease (ramp (t, d * 0.58, 0.6));
              setP (p, pid::formant, f); }, 0, false, 8.0);
     mod ("TUBE & SATURATION", juce::String::fromUTF8 ("Chaleur des lampes, de la bande ou douceur analogique"),
-         { 1654, 244, 252, 220 }, [&] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::satDrive, 80 * ease (ramp (t, d * 0.5, 0.7))); setP (p, pid::satMode, t > d * 0.78 ? 1.0f : 0.0f); });
+         { 1654, 244, 252, 220 }, [&] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::satDrive, 60 * ease (ramp (t, d * 0.5, 0.7))); setP (p, pid::satMode, t > d * 0.78 ? 1.0f : 0.0f); });
     mod ("VOCAL SPACE", juce::String::fromUTF8 ("Réverb « lush » et delay calé sur le tempo, à placer dans l'espace"),
          { 1404, 462, 502, 218 }, [&] (T2FMasterMixProcessor& p, double t, double d) { const float k = ease (ramp (t, d * 0.5, 0.8));
              setP (p, pid::reverbMix, 45 * k); setP (p, pid::spaceDelay, 15 + 30 * k); setP (p, pid::spaceSize, 40 + 40 * k); setP (p, pid::spaceWidth, 70 + 30 * k); }, 0, false, 8.0);
@@ -181,8 +187,8 @@ int promoMain (const char* voicePath, const char* outDir)
     mod ("DYNAMIC EQ / AIR BAND", juce::String::fromUTF8 ("Un EQ qui n'agit que quand il le faut"),
          { 657, 947, 611, 208 }, [&] (T2FMasterMixProcessor& p, double t, double d) { const float k = ease (ramp (t, d * 0.5, 0.8));
              setP (p, pid::deq1Gain, -6 * k); setP (p, pid::deq2Gain, 5 * k); setP (p, pid::deq3Gain, 7 * k); setP (p, pid::deq2Freq, 1800 + 1400 * k); });
-    mod ("FINAL LIMITER", juce::String::fromUTF8 ("Volume pro, aucune saturation, mesure LUFS en direct"),
-         { 1267, 947, 639, 208 }, knobTo (pid::limDrive, 0, 12));
+    mod ("FINAL LIMITER", juce::String::fromUTF8 ("Plus fort sans écraser la voix, mesure LUFS en direct"),
+         { 1267, 947, 639, 208 }, knobTo (pid::limDrive, 0, 8));
 
     { Section s; s.kind = 5; s.dur = 9.0; s.abSplit = false; s.title = "AI ASSIST";
       s.subtitle = juce::String::fromUTF8 ("Il écoute ta voix 6 secondes et règle tout le plugin tout seul");
@@ -208,6 +214,52 @@ int promoMain (const char* voicePath, const char* outDir)
     { Section s; s.kind = 2; s.dur = 7.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
       s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
 
+    if (std::getenv ("T2F_PROMO_3") != nullptr)
+    {
+        S.clear();
+        { Section s; s.kind = 1; s.dur = 4.0; s.abSplit = false; s.title = juce::String::fromUTF8 ("TA VOIX SONNE PRO");
+          s.subtitle = juce::String::fromUTF8 ("Voix brute  •  avec T2F  •  sur la prod");
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; s.preset = 0; S.push_back (s); }
+        const char* ab[] = { "Lead Vocal - Pure Clarity & Lush Depth", "Rap FR - Drill Sombre", "Rap FR - Marseille Auto-Tune",
+                             "Rap FR - Afro Mélodique", "R&B - Silky Harmonies" };
+        const juce::StringArray nm = T2FMasterMixProcessor::presetNames();
+        for (auto* n : ab)
+        {
+            const int idx = nm.indexOf (juce::String::fromUTF8 (n));
+            if (idx < 0) { std::printf ("preset introuvable %s\n", n); continue; }
+            Section s; s.kind = 4; s.dur = 15.0; s.triple = true; s.bypassBefore = true; s.preset = idx;
+            s.title = nm[idx].upToFirstOccurrenceOf (" - ", false, false).length() < 8 ? nm[idx] : nm[idx].upToFirstOccurrenceOf (" - ", false, false);
+            s.title = nm[idx];
+            s.subtitle = T2FMasterMixProcessor::presetCategory (idx);
+            s.automate = [] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::bypass, t < d / 3.0 ? 1.0f : 0.0f); };
+            S.push_back (s);
+        }
+        { Section s; s.kind = 2; s.dur = 5.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+    }
+    else if (std::getenv ("T2F_PROMO_AB") != nullptr)
+    {
+        S.clear();
+        { Section s; s.kind = 1; s.dur = 5.0; s.abSplit = false; s.title = juce::String::fromUTF8 ("TA VOIX SONNE PRO");
+          s.subtitle = juce::String::fromUTF8 ("Avant / après avec T2F Master Mix");
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; s.preset = 0; S.push_back (s); }
+        const char* ab[] = { "Lead Vocal - Pure Clarity & Lush Depth", "Rap FR - Drill Sombre", "Rap FR - Marseille Auto-Tune",
+                             "Rap FR - Afro Mélodique", "R&B - Silky Harmonies", "Cloud Rap - Planant" };
+        const juce::StringArray nm = T2FMasterMixProcessor::presetNames();
+        for (auto* n : ab)
+        {
+            const int idx = nm.indexOf (juce::String::fromUTF8 (n));
+            if (idx < 0) { std::printf ("preset introuvable %s\n", n); continue; }
+            Section s; s.kind = 4; s.dur = 12.0; s.repeat = true; s.bypassBefore = true; s.preset = idx;
+            s.title = juce::String::fromUTF8 ("AVANT / APRÈS");
+            s.subtitle = juce::String::fromUTF8 ("La même phrase, puis avec : ") + nm[idx];
+            s.automate = [] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::bypass, t < d * 0.5 ? 1.0f : 0.0f); };
+            S.push_back (s);
+        }
+        { Section s; s.kind = 2; s.dur = 6.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+    }
+
     // ---- extraits de la voix (on avance dans la chanson, en évitant les silences)
     auto loudAt = [&] (double t) {
         const int a = (int) (t * SR); float m = 0;
@@ -223,7 +275,7 @@ int promoMain (const char* voicePath, const char* outDir)
         auto& sec = S[si];
         if (cursor + sec.dur + 0.5 > vlen / SR) cursor = 15.6;
         while (loudAt (cursor) < 0.02f && cursor < vlen / SR - sec.dur - 1) cursor += 0.25;
-        const double start = cursor; cursor += sec.dur;
+        const double start = cursor; cursor += sec.triple ? sec.dur / 3.0 : sec.repeat ? sec.dur * 0.5 : sec.dur;
 
         auto proc = std::make_unique<T2FMasterMixProcessor>();
         proc->setPlayConfigDetails (2, 2, SR, SPF);
@@ -234,6 +286,8 @@ int promoMain (const char* voicePath, const char* outDir)
         if (sec.kind == 5) for (auto id : { pid::dnAmount, pid::clarity, pid::deessAmount, pid::air, pid::compAmount }) setP (*proc, id, 5.0f);
         sec.automate (*proc, 0.0, sec.dur);
         if (sec.kind == 4) setP (*proc, pid::bypass, 1.0f);
+        if (auto* key = std::getenv ("T2F_KEY"))
+            if (auto* sp = proc->apvts.getRawParameterValue (pid::tuneScale); sp != nullptr && sp->load() > 0.5f) setP (*proc, pid::tuneScale, (float) std::atoi (key));
         std::unique_ptr<T2FMasterMixEditor> ed (dynamic_cast<T2FMasterMixEditor*> (proc->createEditor()));
         ed->setSize (T2FMasterMixEditor::baseW, T2FMasterMixEditor::baseH);
 
@@ -252,7 +306,9 @@ int promoMain (const char* voicePath, const char* outDir)
             for (int c = 0; c < 2; ++c)
                 for (int i = 0; i < SPF; ++i)
                 {
-                    const int k = pos + i;
+                    int k = pos + i;
+                    if (sec.repeat && k >= sStart + nOut / 2) k -= nOut / 2;
+                    if (sec.triple && k >= sStart) k = sStart + (k - sStart) % (nOut / 3);   // l'APRÈS rejoue la même phrase
                     float v = k < vlen ? src.getSample (c, k) : 0.0f;
                     if (sec.prep == 1 && k < vlen) v += noise.getSample (c, k);
                     blk.setSample (c, i, v);
@@ -354,8 +410,18 @@ int promoMain (const char* voicePath, const char* outDir)
                     else { g.setColour (juce::Colours::white.withAlpha (0.15f)); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.5f);
                            g.setFont (font (36, W::bold)); g.setColour (col::dim); g.drawText (s, r, juce::Justification::centred); }
                 };
-                pill ({ 150, 1380, 360, 80 }, "AVANT", before, juce::Colour (0xffb9c0cf));
-                pill ({ 570, 1380, 360, 80 }, juce::String::fromUTF8 ("APRÈS"), ! before, col::cyan);
+                if (sec.triple)
+                {
+                    const int part = juce::jlimit (0, 2, (int) (t / (sec.dur / 3.0)));
+                    pill ({ 60, 1380, 300, 80 }, "VOIX BRUTE", part == 0, juce::Colour (0xffb9c0cf));
+                    pill ({ 390, 1380, 300, 80 }, "AVEC T2F", part == 1, col::cyan);
+                    pill ({ 720, 1380, 300, 80 }, "+ LA PROD", part == 2, col::pink);
+                }
+                else
+                {
+                    pill ({ 150, 1380, 360, 80 }, "AVANT", before, juce::Colour (0xffb9c0cf));
+                    pill ({ 570, 1380, 360, 80 }, juce::String::fromUTF8 ("APRÈS"), ! before, col::cyan);
+                }
                 // barre de progression de la scène
                 const float pr = (float) (t / sec.dur);
                 g.setColour (juce::Colours::white.withAlpha (0.1f)); g.fillRoundedRectangle (150, 1480, 780, 6, 3);
