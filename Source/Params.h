@@ -58,6 +58,42 @@ namespace pid
     inline constexpr auto limDrive      = "limDrive";
     inline constexpr auto oversampling  = "oversampling";
     inline constexpr auto autoGain      = "autoGain";
+
+    // AI FX : effets automatiques placés par l'analyse des phrases
+    inline constexpr auto aiOn          = "aiFxOn";
+    inline constexpr auto aiAmount      = "aiFxAmount";
+    inline constexpr auto aiRate        = "aiFxRate";
+    inline constexpr auto bvOn          = "backverbOn";
+    inline constexpr auto bvLength      = "backverbLength";
+    inline constexpr auto bvDecay       = "backverbDecay";
+    inline constexpr auto bvTone        = "backverbTone";
+    inline constexpr auto bvLevel       = "backverbLevel";
+    inline constexpr auto rvOn          = "reverseOn";
+    inline constexpr auto rvMode        = "reverseMode";
+    inline constexpr auto rvLength      = "reverseLength";
+    inline constexpr auto rvPosition    = "reversePosition";
+    inline constexpr auto rvReverb      = "reverseReverb";
+    inline constexpr auto rvLevel       = "reverseLevel";
+    inline constexpr auto ecOn          = "echoOn";
+    inline constexpr auto ecMode        = "echoMode";
+    inline constexpr auto ecSync        = "echoSync";
+    inline constexpr auto ecDiv         = "echoDivision";
+    inline constexpr auto ecTimeMs      = "echoTimeMs";
+    inline constexpr auto ecFeedback    = "echoFeedback";
+    inline constexpr auto ecLevel       = "echoLevel";
+    inline constexpr auto ecPingPong    = "echoPingPong";
+    inline constexpr auto ecLowCut      = "echoLowCut";
+    inline constexpr auto ecHighCut     = "echoHighCut";
+    inline constexpr auto ecDuck        = "echoDuck";
+    inline constexpr auto ecStyle       = "echoStyle";
+    inline constexpr auto bvMode        = "backverbMode";
+    inline constexpr auto stOn          = "stutterOn";
+    inline constexpr auto stTarget      = "stutterTarget";
+    inline constexpr auto stDiv         = "stutterDivision";
+    inline constexpr auto stRepeats     = "stutterRepeats";
+    inline constexpr auto stDecay       = "stutterFeedback";
+    inline constexpr auto stFx          = "stutterFx";
+    inline constexpr auto stLevel       = "stutterLevel";
 }
 
 namespace t2f
@@ -65,6 +101,24 @@ namespace t2f
     inline const juce::StringArray voiceProfiles { "MALE", "FEMALE", "SPEECH", "RAP", "CINEMATIC", "CUSTOM" };
     inline const juce::StringArray satModes      { "Tube", "Tape", "Warmth" };
     inline const juce::StringArray osChoices     { "1X", "2X", "4X", "8X" };
+
+    // AI FX
+    inline juce::StringArray aiRates()     { return { "Auto (IA)", juce::String::fromUTF8 ("Toutes les phrases"), "1 phrase sur 2", "1 phrase sur 4" }; }
+    inline juce::StringArray bvModes()     { return { "Classique", juce::String::fromUTF8 ("Doux (montée lente)"), "Shimmer (+1 octave)", "Sombre", juce::String::fromUTF8 ("Gaté (coupé net)") }; }
+    inline juce::StringArray rvModes()     { return { juce::String::fromUTF8 ("Écho inversé (après)"), "Remplacer le dernier mot", juce::String::fromUTF8 ("Montée avant la phrase") }; }
+    inline juce::StringArray rvLengths()   { return { "Mot entier", "1/16", "1/8", "1/4", "1/2" }; }
+    inline constexpr float rvBeats[]       { 0.0f, 0.25f, 0.5f, 1.0f, 2.0f };
+    inline juce::StringArray rvPositions() { return { juce::String::fromUTF8 ("Juste après"), juce::String::fromUTF8 ("Après 1/16"), juce::String::fromUTF8 ("Après 1/8"), juce::String::fromUTF8 ("Après 1/4") }; }
+    inline constexpr float rvPosBeats[]    { 0.0f, 0.25f, 0.5f, 1.0f };
+    inline juce::StringArray ecModes()     { return { "Dernier mot", "Fin de phrase", "Continu" }; }
+    inline juce::StringArray ecDivisions() { return { "1/1", juce::String::fromUTF8 ("1/2 pointée"), "1/2", "1/2 triolet", juce::String::fromUTF8 ("1/4 pointée"), "1/4", "1/4 triolet",
+                                                      juce::String::fromUTF8 ("1/8 pointée"), "1/8", "1/8 triolet", juce::String::fromUTF8 ("1/16 pointée"), "1/16", "1/16 triolet", "1/32" }; }
+    inline juce::StringArray ecStyles()    { return { juce::String::fromUTF8 ("Numérique (propre)"), "Tape (chaud)", juce::String::fromUTF8 ("Radio (filtré)"), "Lo-fi (sale)" }; }
+    inline juce::StringArray stTargets()   { return { "Dernier mot", "Premier mot (avant la phrase)", "Les deux" }; }
+    inline juce::StringArray stDivisions() { return { "1/4", juce::String::fromUTF8 ("1/8 pointée"), "1/8", "1/8 triolet", "1/16", "1/16 triolet", "1/32", "1/64" }; }
+    inline constexpr float stDivBeats[]    { 1.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f, 0.0625f };
+    inline juce::StringArray stFxs()       { return { "Classique", "Pitch qui monte", "Pitch qui descend", "Filtre qui s'ouvre", "Filtre qui se ferme", "Tape stop", juce::String::fromUTF8 ("Reverse alterné") }; }
+    inline constexpr float ecDivBeats[]    { 4.0f, 3.0f, 2.0f, 4.0f / 3.0f, 1.5f, 1.0f, 2.0f / 3.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.375f, 0.25f, 1.0f / 6.0f, 0.125f };
 
     // Gammes de l'Auto-Pitch : Off, Chromatique, puis 12 majeures et 12 mineures
     inline juce::StringArray scaleNames()

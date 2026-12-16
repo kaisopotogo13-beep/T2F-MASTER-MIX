@@ -28,6 +28,16 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pF3, pid::deq3Freq); bind (pG3, pid::deq3Gain);
     bind (pCeil, pid::limCeiling); bind (pLimRel, pid::limRelease); bind (pLimDrive, pid::limDrive);
     bind (pOs, pid::oversampling); bind (pAutoGain, pid::autoGain);
+    bind (pAiOn, pid::aiOn); bind (pAiAmt, pid::aiAmount); bind (pAiRate, pid::aiRate);
+    bind (pBvOn, pid::bvOn); bind (pBvMode, pid::bvMode); bind (pBvLen, pid::bvLength); bind (pBvDecay, pid::bvDecay);
+    bind (pBvTone, pid::bvTone); bind (pBvLevel, pid::bvLevel);
+    bind (pRvOn, pid::rvOn); bind (pRvMode, pid::rvMode); bind (pRvLen, pid::rvLength); bind (pRvPos, pid::rvPosition);
+    bind (pRvVerb, pid::rvReverb); bind (pRvLevel, pid::rvLevel);
+    bind (pEcOn, pid::ecOn); bind (pEcMode, pid::ecMode); bind (pEcStyle, pid::ecStyle); bind (pEcSync, pid::ecSync);
+    bind (pEcDiv, pid::ecDiv); bind (pEcMs, pid::ecTimeMs); bind (pEcFb, pid::ecFeedback); bind (pEcLevel, pid::ecLevel);
+    bind (pEcPing, pid::ecPingPong); bind (pEcLow, pid::ecLowCut); bind (pEcHigh, pid::ecHighCut); bind (pEcDuck, pid::ecDuck);
+    bind (pStOn, pid::stOn); bind (pStTarget, pid::stTarget); bind (pStDiv, pid::stDiv); bind (pStRep, pid::stRepeats);
+    bind (pStFb, pid::stDecay); bind (pStFx, pid::stFx); bind (pStLevel, pid::stLevel);
 
     loadPreset (0);
     undo.clearUndoHistory();
@@ -48,13 +58,14 @@ juce::AudioProcessorParameter* T2FMasterMixProcessor::getBypassParameter() const
 }
 
 //==============================================================================
-int T2FMasterMixProcessor::computeLatency (bool live, int osIndex) const
+int T2FMasterMixProcessor::computeLatency (bool live, int osIndex, bool ai) const
 {
     int l = declick.getLatency() + limiter.getLatency();
     if (! live) l += denoiser.getLatency() + spectralCleaner.getLatency() + pitch.getLatency();
     // latence du sur-échantillonnage
     juce::ignoreUnused (osIndex);
     l += saturation.getLatency();
+    if (ai && ! live) l += aifx.getLatency();
     return l;
 }
 
@@ -75,12 +86,14 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     dynamicEq.prepare (sr);
     air.prepare (sr);
     space.prepare (sr, maxBlock);
+    aifx.prepare (sr, maxBlock);
     limiter.prepare (sr);
     inLoud.prepare (sr); preLoud.prepare (sr); outLoud.prepare (sr);
     inAnalyzer.prepare (sr); outAnalyzer.prepare (sr);
 
     liveActive = pLive.get() > 0.5f;
     osActive = (int) pOs.get();
+    aiActive = pAiOn.get() > 0.5f;
     saturation.setOversampling (osActive);
     fadeState = 0;
 
@@ -89,13 +102,14 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     for (int os = 0; os < 4; ++os)
     {
         saturation.setOversampling (os);
-        maxLat = std::max (maxLat, computeLatency (false, os));
+        maxLat = std::max (maxLat, computeLatency (false, os, true));
     }
     saturation.setOversampling (osActive);
     for (auto& d : dryDelay) d.prepare (maxLat + maxBlock + 16);
     dryBuf.setSize (2, maxBlock, false, true, true);
+    aiSide.setSize (1, maxBlock, false, true, true);
 
-    totalLatency = computeLatency (liveActive, osActive);
+    totalLatency = computeLatency (liveActive, osActive, aiActive);
     setLatencySamples (totalLatency);
 
     bypassSm.reset (sr, 0.04); bypassSm.setCurrentAndTargetValue (pBypass.get() > 0.5f ? 1.0f : 0.0f);
@@ -124,6 +138,20 @@ void T2FMasterMixProcessor::readParameters()
     air.setParams (pAir.get() * 0.01f);
     space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
+    {
+        t2f::dsp::AiFx::Settings a;
+        a.on = pAiOn.get() > 0.5f; a.amount = pAiAmt.get() * 0.01f; a.rate = (int) pAiRate.get();
+        a.bvOn = pBvOn.get() > 0.5f; a.bvMode = (int) pBvMode.get(); a.bvLen = (int) pBvLen.get();
+        a.bvDecay = pBvDecay.get() * 0.01f; a.bvTone = pBvTone.get() * 0.01f; a.bvLevel = pBvLevel.get() * 0.01f;
+        a.rvOn = pRvOn.get() > 0.5f; a.rvMode = (int) pRvMode.get(); a.rvLen = (int) pRvLen.get(); a.rvPos = (int) pRvPos.get();
+        a.rvVerb = pRvVerb.get() * 0.01f; a.rvLevel = pRvLevel.get() * 0.01f;
+        a.ecOn = pEcOn.get() > 0.5f; a.ecMode = (int) pEcMode.get(); a.ecStyle = (int) pEcStyle.get(); a.ecSync = pEcSync.get() > 0.5f;
+        a.ecDiv = (int) pEcDiv.get(); a.ecMs = pEcMs.get(); a.ecFb = pEcFb.get() * 0.01f; a.ecLevel = pEcLevel.get() * 0.01f;
+        a.ecPing = pEcPing.get() > 0.5f; a.ecLow = pEcLow.get(); a.ecHigh = pEcHigh.get(); a.ecDuck = pEcDuck.get() > 0.5f;
+        a.stOn = pStOn.get() > 0.5f; a.stTarget = (int) pStTarget.get(); a.stDiv = (int) pStDiv.get();
+        a.stRepeats = juce::roundToInt (pStRep.get()); a.stFb = pStFb.get() * 0.01f; a.stFx = (int) pStFx.get(); a.stLevel = pStLevel.get() * 0.01f;
+        aifx.setSettings (a);
+    }
     // essai terminé sans licence : le son passe sans traitement
     bypassSm.setTargetValue ((pBypass.get() > 0.5f || ! t2f::License::get().canProcess()) ? 1.0f : 0.0f);
 }
@@ -155,7 +183,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     readParameters();
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
-            if (auto bpm = pos->getBpm()) space.setTempo (*bpm);
+            if (auto bpm = pos->getBpm()) { space.setTempo (*bpm); aifx.setTempo (*bpm); }
 
     float* L = buffer.getWritePointer (0);
     float* R = nch > 1 ? buffer.getWritePointer (1) : nullptr;
@@ -165,18 +193,20 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     float fadeFrom = 1.0f, fadeTo = 1.0f;
     const bool wantLive = pLive.get() > 0.5f;
     const int wantOs = (int) pOs.get();
+    const bool wantAi = pAiOn.get() > 0.5f;
     if (fadeState == 1)
     {
         const bool liveChanged = wantLive != liveActive;
-        liveActive = wantLive; osActive = wantOs;
+        if (wantAi != aiActive || liveChanged) aifx.reset();
+        liveActive = wantLive; osActive = wantOs; aiActive = wantAi;
         saturation.setOversampling (osActive);
         if (liveChanged) { spectralCleaner.reset(); pitch.reset(); denoiser.softReset(); }
         for (auto& d : dryDelay) d.reset();
-        totalLatency = computeLatency (liveActive, osActive);
+        totalLatency = computeLatency (liveActive, osActive, aiActive);
         setLatencySamples (totalLatency);
         fadeFrom = 0.0f; fadeTo = 1.0f; fadeState = 0;
     }
-    else if (wantLive != liveActive || wantOs != osActive)
+    else if (wantLive != liveActive || wantOs != osActive || wantAi != aiActive)
     {
         fadeFrom = 1.0f; fadeTo = 0.0f; fadeState = 1;
     }
@@ -232,6 +262,12 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
     dynamicEq.process (data, nch, n);
     air.process (data, nch, n);
+    // voix sans réverb pour l'analyse des phrases de l'AI FX
+    if (aiActive && ! liveActive)
+    {
+        float* sd = aiSide.getWritePointer (0);
+        for (int i = 0; i < n; ++i) sd[i] = nch > 1 ? 0.5f * (data[0][i] + data[1][i]) : data[0][i];
+    }
     space.process (data, nch, n);
 
     // ---- AUTO-GAIN : même loudness qu'en entrée (avant le limiteur)
@@ -253,6 +289,9 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         const float g = autoGainSm.getNextValue();
         for (int c = 0; c < nch; ++c) data[c][i] *= g;
     }
+
+    // ---- AI FX (backverb, reverse, échos, stutter placés automatiquement)
+    if (aiActive && ! liveActive) aifx.process (data, aiSide.getReadPointer (0), nch, n);
 
     limiter.process (data, nch, n);
 

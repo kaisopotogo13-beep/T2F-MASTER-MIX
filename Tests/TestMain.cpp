@@ -132,6 +132,36 @@ int main (int argc, char** argv)
             setParam (*p, "oversampling", 2.0f);
         }
 
+        // 2b) AI FX : tous les effets, toutes les fréquences, blocs variables, bascule on/off/live
+        {
+            std::unique_ptr<juce::AudioProcessor> q (createPluginFilter());
+            q->setPlayConfigDetails (2, 2, sr, 512);
+            for (auto id : { "aiFxOn", "backverbOn", "reverseOn", "echoOn", "stutterOn" }) setParam (*q, id, 1.0f);
+            setParam (*q, "aiFxRate", 1.0f); setParam (*q, "stutterTarget", 2.0f); setParam (*q, "aiFxAmount", 100.0f);
+            setParam (*q, "echoFeedback", 95.0f); setParam (*q, "stutterFx", 1.0f); setParam (*q, "backverbMode", 2.0f);
+            q->prepareToPlay (sr, 512);
+            const int lat = q->getLatencySamples();
+            auto audio = makeVoice (sr, 12.0, 0.01f);
+            juce::Random rnd (3);
+            juce::MidiBuffer midi;
+            int k = 0;
+            for (int off = 0; off < audio.getNumSamples(); ++k)
+            {
+                const int len = std::min (1 + rnd.nextInt (512), audio.getNumSamples() - off);
+                if (k == 300) { setParam (*q, "reverseMode", 1.0f); setParam (*q, "echoStyle", 3.0f); setParam (*q, "stutterFx", 6.0f); }
+                if (k == 500) setParam (*q, "liveMonitor", 1.0f);
+                if (k == 560) setParam (*q, "liveMonitor", 0.0f);
+                juce::AudioBuffer<float> sub (audio.getArrayOfWritePointers(), 2, off, len);
+                q->processBlock (sub, midi);
+                off += len;
+            }
+            bool finite = true; float peak = 0; double energy = 0;
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < audio.getNumSamples(); ++i)
+            { const float v = audio.getSample (c, i); finite &= std::isfinite (v); peak = std::max (peak, std::abs (v)); energy += v * v; }
+            check (finite && peak <= 1.0f && energy > 1.0 && lat > (int) (sr * 1.9),
+                   juce::String::formatted ("AI FX (tous les effets, feedback 95 %%)  crête %.3f  latence %.2f s", peak, lat / sr));
+        }
+
         // 3) Alignement du bypass : une impulsion doit sortir au même endroit avec et sans traitement
         {
             std::unique_ptr<juce::AudioProcessor> q (createPluginFilter());

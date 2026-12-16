@@ -5,8 +5,19 @@
 #include <cstdio>
 #include <cstdlib>
 
+namespace
+{
+    struct FixedTempo : juce::AudioPlayHead
+    {
+        double bpm = 120.0;
+        juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); return i; }
+    };
+}
+
 int renderMain (int argc, char** argv)
 {
+    static FixedTempo head;
+    if (auto* b = std::getenv ("T2F_BPM")) head.bpm = std::atof (b);
     juce::AudioFormatManager fm; fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (argv[2])));
     if (rd == nullptr) return 1;
@@ -17,6 +28,7 @@ int renderMain (int argc, char** argv)
 
     T2FMasterMixProcessor p;
     p.setPlayConfigDetails (2, 2, sr, 512);
+    p.setPlayHead (&head);
     auto set = [&] (const juce::String& id, float v)
     {
         if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->convertTo0to1 (v));

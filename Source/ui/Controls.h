@@ -372,6 +372,49 @@ namespace t2f::ui
 
     //==========================================================================
     // Bouton texte de l'en-tête (avec option néon et état « allumé »)
+    // Sélecteur déroulant néon relié à un paramètre à choix
+    class ChoicePicker : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        ChoicePicker (APVTS& s, const juce::String& id, juce::Colour c = col::cyan) : accent (c)
+        {
+            param = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id));
+            jassert (param != nullptr);
+            attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, s.undoManager);
+            attachment->sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            setTooltip (param->getName (64));
+        }
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat().reduced (1.0f);
+            g.setColour (juce::Colour (0xff12151c)); g.fillRoundedRectangle (r, 7.0f);
+            g.setColour (accent.withAlpha (over ? 0.9f : 0.45f)); g.drawRoundedRectangle (r, 7.0f, 1.3f);
+            g.setFont (font (r.getHeight() * 0.48f, W::semibold));
+            g.setColour (col::text);
+            g.drawFittedText (param->getCurrentChoiceName(), r.reduced (12, 0).withTrimmedRight (18).toNearestInt(), juce::Justification::centredLeft, 1);
+            juce::Path a; const float cx = r.getRight() - 16, cy = r.getCentreY();
+            a.addTriangle (cx - 6, cy - 3, cx + 6, cy - 3, cx, cy + 4);
+            g.setColour (accent); g.fillPath (a);
+        }
+        void mouseEnter (const juce::MouseEvent&) override { over = true; repaint(); }
+        void mouseExit (const juce::MouseEvent&) override { over = false; repaint(); }
+        void mouseDown (const juce::MouseEvent&) override
+        {
+            juce::PopupMenu m;
+            const auto& ch = param->choices;
+            for (int i = 0; i < ch.size(); ++i) m.addItem (i + 1, ch[i], true, i == param->getIndex());
+            juce::Component::SafePointer<ChoicePicker> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
+                             [safe] (int r) { if (safe != nullptr && r > 0) safe->attachment->setValueAsCompleteGesture ((float) (r - 1)); });
+        }
+    private:
+        juce::AudioParameterChoice* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> attachment;
+        juce::Colour accent;
+        bool over = false;
+    };
+
     class HeaderButton : public juce::Button
     {
     public:

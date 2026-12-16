@@ -25,7 +25,7 @@ int snapshotMain (const char* path, float scale)
             b.setSample (0, i, v); b.setSample (1, i, v);
         }
         p->processBlock (b, m);
-        if (k % 3 == 0) if (auto* e = dynamic_cast<T2FMasterMixEditor*> (ed.get())) { e->refreshDisplays(); if (std::getenv ("T2F_SNAP_LICENSE")) e->openLicensePanel(); }
+        if (k % 3 == 0) if (auto* e = dynamic_cast<T2FMasterMixEditor*> (ed.get())) { e->refreshDisplays(); if (std::getenv ("T2F_SNAP_LICENSE")) e->openLicensePanel(); if (std::getenv ("T2F_SNAP_AI")) e->openAiPanel(); }
     }
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
     juce::File f (path); f.deleteFile();

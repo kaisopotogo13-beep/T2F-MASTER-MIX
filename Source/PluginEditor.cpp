@@ -80,6 +80,11 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     licenseBtn.flat = true;
     licenseBtn.onClick = [this] { licensePanel.open(); };
     licenseBtn.setTooltip (juce::String::fromUTF8 ("Licence : activer T2F MASTER MIX"));
+    root.addAndMakeVisible (aiBtn);
+    aiBtn.accent = col::pink;
+    aiBtn.onClick = [this] { openAiPanel(); };
+    aiBtn.setTooltip (juce::String::fromUTF8 ("AI FX : backverb, reverse, échos et stutter placés automatiquement"));
+    root.addChildComponent (aiPanel);
     root.addChildComponent (licensePanel);
     updateLicenseButton();
 
@@ -377,6 +382,8 @@ void T2FMasterMixEditor::resized()
     bypassBtn.setBounds (1012, 118, 85, 34);
     assistBtn.setBounds (1115, 118, 128, 34);
     licenseBtn.setBounds (488, 114, 170, 30);
+    aiBtn.setBounds (1262, 118, 110, 34);
+    aiPanel.setBounds (0, 0, baseW, baseH);
     licensePanel.setBounds (0, 0, baseW, baseH);
     scaleBtn.setBounds (1560, 414, 76, 26);
     voicesBtn.setBounds (1606, 733, 84, 26);
@@ -421,6 +428,8 @@ void T2FMasterMixEditor::timerCallback()
     scaleBtn.repaint(); voicesBtn.repaint(); osBtn.repaint();
     overlay.repaint();
     if (++licenseTick % 60 == 0) updateLicenseButton();
+    if (aiPanel.isVisible() && licenseTick % 4 == 0) aiPanel.repaint();
+    { const bool on = proc.apvts.getRawParameterValue (pid::aiOn)->load() > 0.5f; if (aiBtn.lit != on) { aiBtn.lit = on; aiBtn.repaint(); } }
 }
 
 //==============================================================================
@@ -625,5 +634,135 @@ void T2FMasterMixEditor::LicensePanel::paint (juce::Graphics& g)
         g.setFont (font (18.0f, W::semibold));
         g.setColour (statusOk ? juce::Colour (0xff5fe3a1) : (busy ? col::label : col::pink));
         g.drawFittedText (status, juce::Rectangle<int> (604, 690, 720, 50), juce::Justification::centred, 2);
+    }
+}
+
+//==============================================================================
+// Panneau AI FX
+namespace
+{
+    constexpr int aiX = 70, aiY = 150, aiW = 1788, aiH = 960;
+    constexpr int colW = 430, colGap = 16, colY = 360;
+    int colX (int c) { return aiX + 22 + c * (colW + colGap); }
+}
+
+T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
+{
+    auto& s = ed.proc.apvts;
+    // potards : colonne (0 backverb, 1 reverse, 2 écho, 3 stutter), rangée
+    kspec = {
+        { pid::bvDecay,  "TAILLE",     0, 0 }, { pid::bvTone,  "COULEUR",  0, 1 }, { pid::bvLevel, "VOLUME",  0, 2 },
+        { pid::rvReverb, juce::String::fromUTF8 ("RÉVERB"), 1, 0 }, { pid::rvLevel, "VOLUME", 1, 1 },
+        { pid::ecFeedback, "FEEDBACK", 2, 0 }, { pid::ecLevel, "VOLUME",  2, 1 }, { pid::ecTimeMs, "TEMPS LIBRE", 2, 2 },
+        { pid::ecLowCut, "COUPE-BAS",  2, 3 }, { pid::ecHighCut, "COUPE-HAUT", 2, 4 },
+        { pid::stRepeats, juce::String::fromUTF8 ("RÉPÉTITIONS"), 3, 0 }, { pid::stDecay, "FEEDBACK", 3, 1 }, { pid::stLevel, "VOLUME", 3, 2 },
+        { pid::aiAmount, juce::String::fromUTF8 ("INTENSITÉ"), -1, 0 },
+    };
+    for (auto& k : kspec)
+    {
+        auto* kn = knobs.add (new ImageKnob (s, k.id, knobImage (k.id == pid::aiAmount ? kBig : kSmall), ImageKnob::Ring::neon));
+        kn->onGestureStart = [this] { ed.proc.undo.beginNewTransaction(); };
+        addAndMakeVisible (kn);
+    }
+    // sélecteurs : rangées de 64 px sous l'en-tête de colonne
+    auto pick = [&] (const char* id, int c, int row, juce::Colour a = col::cyan)
+    {
+        pickerSpec.push_back ({ id, { colX (c) + 150, colY + 70 + row * 58, colW - 170, 44 } });
+        addAndMakeVisible (pickers.add (new ChoicePicker (s, id, a)));
+    };
+    pick (pid::bvMode, 0, 0);   pick (pid::bvLength, 0, 1);
+    pick (pid::rvMode, 1, 0);   pick (pid::rvLength, 1, 1); pick (pid::rvPosition, 1, 2);
+    pick (pid::ecMode, 2, 0);   pick (pid::ecStyle, 2, 1);  pick (pid::ecDiv, 2, 2);
+    pick (pid::stTarget, 3, 0); pick (pid::stDiv, 3, 1);    pick (pid::stFx, 3, 2);
+    pickerSpec.push_back ({ pid::aiRate, { aiX + 640, aiY + 92, 340, 48 } });
+    addAndMakeVisible (pickers.add (new ChoicePicker (s, pid::aiRate, col::pink)));
+
+    // interrupteurs
+    auto chk = [&] (const char* id, const juce::String& cap, juce::Rectangle<int> r)
+    {
+        checkRects.push_back (r);
+        addAndMakeVisible (checks.add (new NeonCheck (s, id, cap)));
+    };
+    chk (pid::aiOn, juce::String::fromUTF8 ("ACTIVER AI FX"), { aiX + 40, aiY + 98, 240, 36 });
+    chk (pid::bvOn, "BACKVERB", { colX (0) + 20, colY + 14, 260, 36 });
+    chk (pid::rvOn, "REVERSE", { colX (1) + 20, colY + 14, 260, 36 });
+    chk (pid::ecOn, juce::String::fromUTF8 ("ÉCHO"), { colX (2) + 20, colY + 14, 260, 36 });
+    chk (pid::stOn, "STUTTER", { colX (3) + 20, colY + 14, 260, 36 });
+    chk (pid::ecSync, "SYNC TEMPO", { colX (2) + 20, colY + 248, 190, 32 });
+    chk (pid::ecPingPong, "PING-PONG", { colX (2) + 220, colY + 248, 190, 32 });
+    chk (pid::ecDuck, "DUCKING", { colX (2) + 20, colY + 284, 190, 32 });
+
+    addAndMakeVisible (closeBtn);
+    closeBtn.onClick = [this] { setVisible (false); };
+}
+
+void T2FMasterMixEditor::AiFxPanel::resized()
+{
+    for (int i = 0; i < (int) kspec.size(); ++i)
+    {
+        auto& k = kspec[(size_t) i];
+        if (k.col < 0) { knobs[i]->setBounds (aiX + 1150, aiY + 62, 110, 110); continue; }
+        // 3 potards par ligne (2 lignes pour l'écho), centrés dans la colonne
+        int n = 0; for (auto& q : kspec) if (q.col == k.col) ++n;
+        const int perRow = 3, r = k.row / perRow, c = k.row % perRow;
+        const int inRow = std::min (perRow, n - r * perRow);
+        const int sz = 92, cw = 128;
+        const int x0 = colX (k.col) + (colW - inRow * cw) / 2;
+        const int top = k.col == 2 ? colY + 352 : colY + 400;
+        knobs[i]->setBounds (x0 + c * cw + (cw - sz) / 2, top + r * 170, sz, sz);
+    }
+    for (int i = 0; i < pickers.size(); ++i) pickers[i]->setBounds (pickerSpec[(size_t) i].second);
+    for (int i = 0; i < checks.size(); ++i) checks[i]->setBounds (checkRects[(size_t) i]);
+    closeBtn.setBounds (aiX + aiW - 200, aiY + 96, 160, 44);
+}
+
+void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.74f));
+    const juce::Rectangle<float> box ((float) aiX, (float) aiY, (float) aiW, (float) aiH);
+    juce::ColourGradient bg (juce::Colour (0xff1e2330), 0, box.getY(), juce::Colour (0xff161a22), 0, box.getBottom(), false);
+    g.setGradientFill (bg); g.fillRoundedRectangle (box, 16.0f);
+    neonBox (g, box, 16.0f, col::pink, 0.9f);
+
+    g.setFont (font (36.0f, W::bold));
+    neonText (g, "AI FX", { (float) aiX + 40, (float) aiY + 26, 160, 50 }, juce::Justification::centredLeft, col::pink);
+    g.setFont (font (20.0f, W::medium)); g.setColour (col::label);
+    g.drawText (juce::String::fromUTF8 ("EFFETS AUTOMATIQUES  •  l'IA repère les phrases et place les effets au bon endroit"),
+                juce::Rectangle<float> ((float) aiX + 170, (float) aiY + 36, 1100, 30), juce::Justification::centredLeft);
+    g.setFont (font (17.0f, W::semibold)); g.setColour (col::label);
+    g.drawText (juce::String::fromUTF8 ("FRÉQUENCE"), juce::Rectangle<float> ((float) aiX + 520, (float) aiY + 102, 110, 30), juce::Justification::centredRight);
+    g.drawText (juce::String::fromUTF8 ("INTENSITÉ"), juce::Rectangle<float> ((float) aiX + 1265, (float) aiY + 102, 120, 30), juce::Justification::centredLeft);
+    g.setFont (font (15.0f, W::medium)); g.setColour (col::dim);
+    g.drawFittedText (juce::String::fromUTF8 ("Pour le mixage : ajoute 2 s de latence (compensée par ton logiciel). Coupé en LIVE MONITOR."),
+                      juce::Rectangle<int> (aiX + 40, aiY + 140, 900, 24), juce::Justification::centredLeft, 1);
+
+    static const char* titles[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER" };
+    static const char* subs[] = { "réverb inversée qui monte avant la phrase", "le mot rejoué à l'envers",
+                                  "écho au tempo sur la fin de phrase", "voix hachée « c-c-c-c'est »" };
+    const juce::Colour accents[] = { col::cyan, col::violet, col::blue, col::orange };
+    static const char* labels[4][3] = { { "MODE", "LONGUEUR", "" }, { "MODE", "LONGUEUR", "POSITION" },
+                                        { "MODE", "STYLE", "DIVISION" }, { "CIBLE", "DIVISION", "FX" } };
+    for (int c = 0; c < 4; ++c)
+    {
+        const juce::Rectangle<float> cb ((float) colX (c), (float) colY - 20, (float) colW, (float) (aiY + aiH - colY - 6));
+        g.setColour (juce::Colour (0xff12151c).withAlpha (0.7f)); g.fillRoundedRectangle (cb, 12.0f);
+        neonBox (g, cb, 12.0f, accents[c], 0.45f);
+        g.setFont (font (14.0f, W::medium)); g.setColour (col::dim);
+        g.drawText (juce::String::fromUTF8 (subs[c]), juce::Rectangle<float> (cb.getX() + 22, (float) colY + 46, colW - 40, 20), juce::Justification::centredLeft);
+        g.setFont (font (16.0f, W::semibold)); g.setColour (col::label);
+        for (int r = 0; r < 3; ++r)
+            if (*labels[c][r]) g.drawText (juce::String::fromUTF8 (labels[c][r]), juce::Rectangle<float> (cb.getX() + 22, (float) (colY + 70 + r * 58), 120, 44), juce::Justification::centredLeft);
+    }
+    // étiquettes des potards
+    g.setFont (font (16.0f, W::semibold)); g.setColour (col::label);
+    for (int i = 0; i < (int) kspec.size(); ++i)
+    {
+        if (kspec[(size_t) i].col < 0) continue;
+        const auto b = knobs[i]->getBounds().toFloat();
+        g.drawText (kspec[(size_t) i].label, juce::Rectangle<float> (b.getCentreX() - 70, b.getBottom() + 8, 140, 18), juce::Justification::centred);
+        auto* prm = ed.proc.apvts.getParameter (kspec[(size_t) i].id);
+        g.setColour (col::cyan.withAlpha (0.85f));
+        g.drawText (prm->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 70, b.getBottom() + 28, 140, 18), juce::Justification::centred);
+        g.setColour (col::label);
     }
 }

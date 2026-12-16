@@ -18,6 +18,7 @@ public:
     static constexpr int baseW = 1928, baseH = 1172;
     void refreshDisplays() { timerCallback(); }   // utilisé par les tests
     void openLicensePanel() { licensePanel.open(); }
+    void openAiPanel() { aiPanel.setVisible (true); aiPanel.toFront (false); }
 
 private:
     void timerCallback() override;
@@ -63,12 +64,33 @@ private:
         bool statusOk = false, busy = false;
     };
 
+    // panneau AI FX (effets automatiques)
+    struct AiFxPanel : public juce::Component
+    {
+        explicit AiFxPanel (T2FMasterMixEditor& e);
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        void mouseDown (const juce::MouseEvent&) override {}
+        T2FMasterMixEditor& ed;
+        struct K { juce::String id, label; int col, row; };
+        std::vector<K> kspec;
+        juce::OwnedArray<t2f::ui::ImageKnob> knobs;
+        juce::OwnedArray<t2f::ui::ChoicePicker> pickers;
+        std::vector<std::pair<juce::String, juce::Rectangle<int>>> pickerSpec;
+        juce::OwnedArray<t2f::ui::NeonCheck> checks;
+        std::vector<juce::Rectangle<int>> checkRects;
+        t2f::ui::HeaderButton closeBtn { juce::String::fromUTF8 ("FERMER") };
+    };
+
     struct KnobSpec { juce::String id; float x, y, s; juce::String label; int kind; float ly; float fs; bool bipolar; };
 
     juce::Component root;
     Background background { *this };
     Overlay overlay { *this };
     LicensePanel licensePanel { *this };
+    AiFxPanel aiPanel { *this };
+    t2f::ui::HeaderButton aiBtn { "AI FX" };
+    friend struct AiFxPanel;
     t2f::ui::HeaderButton licenseBtn { "licence" };
     void updateLicenseButton();
     int licenseTick = 0;

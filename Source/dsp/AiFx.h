@@ -1,0 +1,559 @@
+#pragma once
+#include "Common.h"
+#include "../Params.h"
+#include <cstdio>
+#include <cstdlib>
+
+namespace t2f::dsp
+{
+    //==========================================================================
+    // AI FX : backverb, reverse, échos et stutter placés automatiquement.
+    //
+    // Le module regarde la voix 2 s « en avance » (latence compensée par le
+    // logiciel de musique). Il repère les débuts et fins de phrases, le
+    // premier et le dernier mot, les silences, puis programme chaque effet
+    // exactement au bon endroit : la réverb inversée qui monte JUSTE AVANT
+    // la phrase, le stutter « c-c-c-c'est » avant le premier mot, le dernier
+    // mot rejoué à l'envers, l'écho au tempo sur la fin de phrase…
+    //==========================================================================
+    class AiFx
+    {
+    public:
+        struct Settings
+        {
+            bool on = false;
+            float amount = 0.5f;                   // intensité générale 0..1
+            int rate = 0;                          // 0 auto, 1 toutes, 2 une sur 2, 3 une sur 4
+            bool bvOn = true; int bvMode = 0, bvLen = 5; float bvDecay = 0.55f, bvTone = 0.5f, bvLevel = 0.6f;
+            bool rvOn = false; int rvMode = 0, rvLen = 0, rvPos = 0; float rvVerb = 0.35f, rvLevel = 0.55f;
+            bool ecOn = true; int ecMode = 0, ecStyle = 0; bool ecSync = true; int ecDiv = 7;
+            float ecMs = 375.0f, ecFb = 0.4f, ecLevel = 0.5f; bool ecPing = true; float ecLow = 300.0f, ecHigh = 6500.0f; bool ecDuck = true;
+            bool stOn = false; int stTarget = 0, stDiv = 4, stRepeats = 4, stFx = 0; float stFb = 0.75f, stLevel = 0.7f;
+        };
+
+        static constexpr double lookSec = 2.0;     // regard en avance
+        static constexpr double preMax = 1.5;      // effet le plus long posé AVANT une phrase
+
+        void prepare (double sampleRate, int maxBlock)
+        {
+            sr = sampleRate;
+            L = (int) std::round (lookSec * sr);
+            int size = 1; while (size < (int) (sr * 6.0)) size <<= 1;
+            mask = size - 1;
+            for (auto& r : inR) r.assign ((size_t) size, 0.0f);
+            for (auto& r : wet) r.assign ((size_t) size, 0.0f);
+            dryG.assign ((size_t) size, 1.0f);
+            sendG.assign ((size_t) size, 0.0f);
+            for (auto& d : ec) d.prepare ((int) (sr * 4.2));
+            tmpL.assign ((size_t) (sr * 3.0), 0.0f); tmpR = tmpL;
+            verb.prepare (sr);
+            hop = std::max (16, (int) std::round (sr * 0.005));
+            ms2.set (sr, 2.0f, 2.0f);
+            duck.set (sr, 5.0f, 250.0f);
+            ecTime = (float) (sr * 0.375);
+            juce::ignoreUnused (maxBlock);
+            reset();
+        }
+
+        void reset()
+        {
+            for (auto& r : inR) std::fill (r.begin(), r.end(), 0.0f);
+            for (auto& r : wet) std::fill (r.begin(), r.end(), 0.0f);
+            std::fill (dryG.begin(), dryG.end(), 1.0f);
+            std::fill (sendG.begin(), sendG.end(), 0.0f);
+            for (auto& d : ec) d.reset();
+            for (auto& f : ecLp) f.reset();
+            for (auto& f : ecHp) f.reset();
+            for (auto& f : ecBp) f.reset();
+            t = 0; hopCount = 0; e2 = 0;
+            inPhrase = false; silence = 1000000; activeHops = 0;
+            speechRef = -50.0f; floorDb = -80.0f; prevDb.fill (-100.0f);
+            phraseIdx = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
+            duck.env = 0; wow = 0; crushHold[0] = crushHold[1] = 0; crushCount = 0;
+        }
+
+        int getLatency() const noexcept { return L; }
+        void setTempo (double bpm) { if (bpm > 30.0 && bpm < 300.0) tempo = bpm; }
+        void setSettings (const Settings& s)
+        {
+            st = s;
+            float lo = juce::jlimit (20.0f, 2000.0f, s.ecLow), hi = juce::jlimit (1000.0f, (float) (sr * 0.45), s.ecHigh);
+            if (s.ecStyle == 1) hi = std::min (hi, 5000.0f);
+            if (s.ecStyle == 3) hi = std::min (hi, 3800.0f);
+            for (auto& f : ecHp) f.highpass (sr, lo, 0.7071);
+            for (auto& f : ecLp) f.lowpass (sr, hi, 0.7071);
+            for (auto& f : ecBp) f.bandpass (sr, 1400.0, 0.9);
+        }
+
+        void process (float* const* data, const float* side, int numCh, int n) noexcept
+        {
+            numCh = std::min (numCh, 2);
+            const double beat = sr * 60.0 / tempo;
+            const float targetEc = st.ecSync ? (float) (beat * ecDivBeats[juce::jlimit (0, 13, st.ecDiv)])
+                                             : (float) (sr * st.ecMs * 0.001);
+            const float ecTarget = juce::jlimit (8.0f, (float) (sr * 4.0), targetEc);
+            const float ecGain = st.ecOn ? st.ecLevel * st.amount * 2.0f : 0.0f;
+            const float fb = juce::jlimit (0.0f, 0.95f, st.ecFb);
+            const float tc = timeCoef (sr, 60.0f);
+            const int crushN = std::max (1, (int) (sr / 11025.0));
+
+            for (int i = 0; i < n; ++i)
+            {
+                const float xl = data[0][i], xr = numCh > 1 ? data[1][i] : xl;
+                const size_t w = (size_t) (t & mask);
+                inR[0][w] = xl; inR[1][w] = xr;
+
+                // ---- analyse de la voix « en avance »
+                const float m = side != nullptr ? side[i] : 0.5f * (xl + xr);
+                e2 = m * m + ms2.aR * (e2 - m * m);
+                if (++hopCount >= hop) { hopCount = 0; analyse(); }
+
+                // ---- sortie retardée de L
+                const long long o = t - L;
+                const size_t r = (size_t) (o & mask);
+                float dl = 0, dr = 0, sl = 0, sR = 0;
+                if (o >= 0)
+                {
+                    const float g = dryG[r];
+                    dl = inR[0][r] * g; dr = inR[1][r] * g;
+                    const float sg = st.ecMode == 2 ? 1.0f : sendG[r];
+                    sl = inR[0][r] * sg; sR = inR[1][r] * sg;
+                    dl += wet[0][r]; dr += wet[1][r];
+                }
+                wet[0][r] = wet[1][r] = 0.0f; dryG[r] = 1.0f; sendG[r] = 0.0f;
+
+                // ---- écho : ping-pong, filtres et couleur dans la boucle
+                float mod = 0.0f;
+                if (st.ecStyle == 1) { wow += (float) (0.7 / sr); if (wow > 1.0f) wow -= 1.0f; mod = (float) (sr * 0.0018) * std::sin (2.0f * (float) pi * wow); }
+                ecTime = ecTarget + tc * (ecTime - ecTarget);
+                const float tlv = ec[0].tapCubic (std::max (4.0f, ecTime + mod));
+                const float trv = ec[1].tapCubic (std::max (4.0f, ecTime + mod));
+                float fl, fr;
+                if (st.ecPing) { fl = 0.5f * (sl + sR) + trv * fb; fr = tlv * fb; }
+                else { fl = sl + tlv * fb; fr = sR + trv * fb; }
+                fl = ecLp[0].process (ecHp[0].process (fl));
+                fr = ecLp[1].process (ecHp[1].process (fr));
+                switch (st.ecStyle)
+                {
+                    case 1: fl = std::tanh (fl * 1.4f) / 1.4f; fr = std::tanh (fr * 1.4f) / 1.4f; break;
+                    case 2: fl = ecBp[0].process (fl) * 1.6f; fr = ecBp[1].process (fr) * 1.6f; break;
+                    case 3:
+                        if (++crushCount >= crushN) { crushCount = 0; crushHold[0] = std::round (fl * 48.0f) / 48.0f; crushHold[1] = std::round (fr * 48.0f) / 48.0f; }
+                        fl = crushHold[0]; fr = crushHold[1]; break;
+                    default: break;
+                }
+                ec[0].push (std::isfinite (fl) ? fl : 0.0f);
+                ec[1].push (std::isfinite (fr) ? fr : 0.0f);
+                float eg = ecGain;
+                if (st.ecDuck)
+                {
+                    const float lv = std::abs (0.5f * (dl + dr));
+                    duck.env = lv > duck.env ? lv + duck.aA * (duck.env - lv) : lv + duck.aR * (duck.env - lv);
+                    eg *= 1.0f / (1.0f + 8.0f * duck.env);
+                }
+                data[0][i] = dl + tlv * eg;
+                if (numCh > 1) data[1][i] = dr + trv * eg;
+                ++t;
+            }
+            runStartJob();
+            runBackverb();
+        }
+
+    private:
+        //------------------------------------------------------------------
+        double beatSec() const noexcept { return 60.0 / tempo; }
+
+        bool rateAllows (int idx) const noexcept
+        {
+            switch (st.rate) { case 2: return idx % 2 == 0; case 3: return idx % 4 == 0; default: return true; }
+        }
+
+        // Détection des phrases (toutes les 5 ms)
+        void analyse() noexcept
+        {
+            const float db = powToDb (e2, -100.0f);
+            speechRef = db > speechRef ? db : speechRef - 0.004f;
+            speechRef = std::max (speechRef, -60.0f);
+            floorDb = db < floorDb ? db : floorDb + 0.002f;
+            const float thr = std::max ({ speechRef - 20.0f, floorDb + 10.0f, -62.0f });
+            const bool active = inPhrase ? db > thr - 2.0f : db > thr;
+            const float past = prevDb[(size_t) histPos];
+            prevDb[(size_t) histPos] = db; histPos = (histPos + 1) % (int) prevDb.size();
+            const long long now = t, hl = hop;
+
+            if (active)
+            {
+                if (! inPhrase && activeHops == 0) silenceBefore = silence;
+                if (! inPhrase && ++activeHops >= 2)
+                {
+                    inPhrase = true;
+                    const long long start = now - 3 * hl;
+                    const double gapBefore = (double) silenceBefore * (double) hl / sr;
+                    phraseStart = start; lastOnset = start;
+                    onPhraseStart (start, gapBefore);
+                }
+                if (inPhrase)
+                {
+                    if (db - past > 9.0f && now - lastOnset > (long long) (sr * 0.09)) lastOnset = now - 6 * hl;
+                    lastActive = now;
+                }
+                silence = 0;
+            }
+            else
+            {
+                activeHops = 0;
+                ++silence;
+                if (inPhrase && (double) (now - lastActive) > sr * 0.11)
+                {
+                    inPhrase = false;
+                    onPhraseEnd (phraseStart, lastOnset, lastActive + (long long) (sr * 0.03));
+                }
+            }
+            if (endJob.active && ! inPhrase && (double) (now - endJob.end) / sr >= 0.5) decideEnd (0.5);
+        }
+
+        void onPhraseStart (long long start, double gapBefore) noexcept
+        {
+            ++phraseIdx;
+            if (endJob.active) decideEnd ((double) (start - endJob.end) / sr);
+            if (! st.on || ! rateAllows (phraseIdx)) return;
+            startJob = {};
+            startJob.start = start; startJob.gap = gapBefore;
+            const double b = beatSec();
+            // backverb
+            const double bvLen = std::min (preMax, b * ecDivBeats[juce::jlimit (0, 13, st.bvLen)]);
+            startJob.bv = st.bvOn && gapBefore >= 0.12 && ! (st.rate == 0 && gapBefore < std::min (0.35, bvLen * 0.5));
+            startJob.bvLen = (int) (bvLen * sr);
+            // reverse « montée avant la phrase »
+            const double rvLen = std::min (0.6, rvBeats[juce::jlimit (0, 4, st.rvLen)] > 0 ? b * rvBeats[st.rvLen] : 0.35);
+            startJob.rv = st.rvOn && st.rvMode == 2 && gapBefore >= 0.15 && ! (st.rate == 0 && gapBefore < rvLen * 0.7);
+            startJob.rvLen = (int) (rvLen * sr);
+            // stutter du premier mot (posé dans le silence avant la phrase)
+            const double sl = std::min (0.3, b * stDivBeats[juce::jlimit (0, 7, st.stDiv)]);
+            int reps = st.stRepeats;
+            while (reps > 1 && sl * reps > preMax) --reps;
+            startJob.stLen = (int) (sl * sr); startJob.stReps = reps;
+            startJob.st = st.stOn && st.stTarget != 0 && reps >= 1 && gapBefore >= 0.12
+                          && ! (st.rate == 0 && gapBefore < sl * reps * 0.6);
+            startJob.active = startJob.bv || startJob.rv || startJob.st;
+            startJob.readyAt = start + std::max ({ (long long) (0.16 * sr), (long long) startJob.rvLen, (long long) startJob.stLen }) + 64;
+        }
+
+        void onPhraseEnd (long long start, long long onset, long long end) noexcept
+        {
+            if (endJob.active) decideEnd ((double) (start - endJob.end) / sr);
+            endJob = {};
+            if (! st.on || (! st.rvOn && ! st.ecOn && ! st.stOn)) return;
+            const long long minW = (long long) (sr * 0.12), maxW = (long long) (sr * 0.7);
+            long long ws = std::max (onset, end - maxW);
+            if (end - ws < minW) ws = std::max (start, end - minW);
+            endJob.active = true; endJob.ws = ws; endJob.end = end; endJob.pStart = start; endJob.idx = phraseIdx;
+        }
+
+        void decideEnd (double gapAfter) noexcept
+        {
+            endJob.active = false;
+            if (! st.on || ! rateAllows (endJob.idx)) return;
+            const long long outPos = t - L;
+            if (endJob.ws <= outPos + 64) return;   // trop tard pour cette phrase
+            bool doRev = st.rvOn && st.rvMode != 2, doEcho = st.ecOn && st.ecMode != 2, doSt = st.stOn && st.stTarget != 1;
+            if (st.rate == 0)
+            {
+                // l'IA dose : rien si la phrase suivante arrive tout de suite, et on varie les effets
+                if (gapAfter < 0.22) { doEcho = false; doSt = false; if (st.rvMode == 0) doRev = false; }
+                const int n = (doRev && st.rvMode == 0 ? 1 : 0) + (doEcho ? 1 : 0) + (doSt ? 1 : 0);
+                if (n > 1)
+                {
+                    const int pick = autoAlt++ % 3;
+                    const bool canRev = doRev && st.rvMode == 0;
+                    doEcho = doEcho && (pick == 0 || (! canRev && ! doSt) || (pick == 1 && ! canRev) || (pick == 2 && ! doSt));
+                    if (canRev) doRev = ! doEcho && (pick == 1 || ! doSt);
+                    doSt = doSt && ! doEcho && ! (canRev && doRev);
+                }
+            }
+            if (doEcho) scheduleSend (st.ecMode == 1 ? std::max (endJob.pStart, endJob.end - (long long) (sr * 1.2)) : endJob.ws, endJob.end);
+            if (doRev) renderReverseEnd();
+            if (doSt) renderStutter (endJob.end - stSlice(), stSlice(), endJob.end, false);
+        }
+
+        int stSlice() const noexcept { return (int) (std::min (0.3, beatSec() * stDivBeats[juce::jlimit (0, 7, st.stDiv)]) * sr); }
+
+        void scheduleSend (long long a, long long b) noexcept
+        {
+            const long long outPos = t - L;
+            const int fade = (int) (sr * 0.004);
+            for (long long p = std::max (a, outPos + 1); p < b; ++p)
+            {
+                const float g = (float) std::min ({ 1.0, (double) (p - a) / fade, (double) (b - p) / fade });
+                auto& s = sendG[(size_t) (p & mask)];
+                s = std::max (s, g);
+            }
+        }
+
+        void addWet (long long p, float l, float r) noexcept
+        {
+            if (p <= t - L) return;
+            wet[0][(size_t) (p & mask)] += l; wet[1][(size_t) (p & mask)] += r;
+        }
+
+        float peakOf (long long a, int len) const noexcept
+        {
+            float pk = 1.0e-6f;
+            for (int i = 0; i < len; ++i) { const size_t q = (size_t) ((a + i) & mask); pk = std::max ({ pk, std::abs (inR[0][q]), std::abs (inR[1][q]) }); }
+            return pk;
+        }
+
+        // segment [a, a+len) inversé (avec ou sans réverb) dans tmp, retourne la longueur
+        int renderReversed (long long a, int len, float verbAmt) noexcept
+        {
+            const int tail = (int) (verbAmt * 0.8 * sr);
+            const int total = std::min ((int) tmpL.size(), len + tail);
+            verb.setup (0.4f + 1.6f * verbAmt, 0.6f); verb.clear();
+            for (int i = 0; i < total; ++i)
+            {
+                float x0 = 0, x1 = 0;
+                if (i < len)
+                {
+                    const size_t q = (size_t) ((a + i) & mask);
+                    const float fi = std::min (1.0f, std::min ((float) i, (float) (len - i)) / (float) (sr * 0.006));
+                    x0 = inR[0][q] * fi; x1 = inR[1][q] * fi;
+                }
+                float vl, vr; verb.process (0.5f * (x0 + x1), vl, vr);
+                tmpL[(size_t) i] = x0 * (1.0f - 0.5f * verbAmt) + vl * verbAmt * 1.6f;
+                tmpR[(size_t) i] = x1 * (1.0f - 0.5f * verbAmt) + vr * verbAmt * 1.6f;
+            }
+            for (int i = 0; i < total / 2; ++i) { std::swap (tmpL[(size_t) i], tmpL[(size_t) (total - 1 - i)]); std::swap (tmpR[(size_t) i], tmpR[(size_t) (total - 1 - i)]); }
+            return total;
+        }
+
+        float tmpPeak (int total) const noexcept
+        {
+            float pk = 1.0e-6f;
+            for (int i = 0; i < total; ++i) pk = std::max ({ pk, std::abs (tmpL[(size_t) i]), std::abs (tmpR[(size_t) i]) });
+            return pk;
+        }
+
+        void renderReverseEnd() noexcept
+        {
+            const long long outPos = t - L;
+            long long a = endJob.ws; const long long b = endJob.end;
+            const double segBeats = rvBeats[juce::jlimit (0, 4, st.rvLen)];
+            if (segBeats > 0.0) a = std::max (a, b - (long long) (segBeats * beatSec() * sr));
+            const int len = (int) std::max<long long> (16, b - a);
+            const float pk = peakOf (a, len);
+            const int total = renderReversed (a, len, st.rvVerb);
+            const float gain = pk / tmpPeak (total) * st.rvLevel * st.amount * 2.0f;
+            long long dest;
+            if (st.rvMode == 1)
+            {
+                dest = a;
+                const int fade = (int) (sr * 0.008);
+                for (long long p = std::max (a - fade, outPos + 1); p < b + fade; ++p)
+                {
+                    const double d = p < a ? (double) (a - p) / fade : p >= b ? (double) (p - b) / fade : 0.0;
+                    auto& g = dryG[(size_t) (p & mask)];
+                    g = std::min (g, (float) std::min (1.0, d));
+                }
+                // en mode remplacer, le mot inversé ne doit pas dépasser sur la phrase suivante
+            }
+            else dest = b + (long long) (rvPosBeats[juce::jlimit (0, 3, st.rvPos)] * beatSec() * sr);
+            const int fo = (int) (sr * 0.012);
+            for (int i = 0; i < total; ++i)
+            {
+                float g = gain;
+                if (i > total - fo) g *= (float) (total - i) / (float) fo;
+                addWet (dest + i, tmpL[(size_t) i] * g, tmpR[(size_t) i] * g);
+            }
+        }
+
+        // Stutter : la tranche [a, a+len) répétée ; avant (premier mot, finit à « anchor »)
+        // ou après (dernier mot, commence à « anchor »)
+        void renderStutter (long long a, int len, long long anchor, bool before) noexcept
+        {
+            int reps = st.stRepeats;
+            if (before) while (reps > 1 && (double) len * reps > preMax * sr) --reps;
+            const float pk = peakOf (a, len);
+            const float base = st.stLevel * st.amount * 2.0f;
+            const int fade = std::max (8, (int) (sr * 0.003));
+            float lp[2] { 0, 0 };
+            for (int k = 0; k < reps; ++k)
+            {
+                // k = 0 : répétition la plus proche du mot d'origine
+                const float g = base * std::pow (st.stFb, (float) k);
+                if (g < 0.003f) break;
+                const float prog = reps > 1 ? (float) k / (float) (reps - 1) : 0.0f;
+                float speed = 1.0f; bool rev = false; float cut = 1.0f;
+                switch (st.stFx)
+                {
+                    case 1: speed = std::pow (2.0f, (before ? -(float) k : (float) k) / 12.0f); break;
+                    case 2: speed = std::pow (2.0f, (before ? (float) k : -(float) k) / 12.0f); break;
+                    case 3: cut = before ? 1.0f - 0.85f * prog : 0.15f + 0.85f * prog; break;
+                    case 4: cut = before ? 0.15f + 0.85f * prog : 1.0f - 0.85f * prog; break;
+                    case 5: speed = before ? 1.0f : std::max (0.25f, 1.0f - 0.7f * prog); break;
+                    case 6: rev = (k % 2) == 1; break;
+                    default: break;
+                }
+                const float coef = std::exp (-2.0f * (float) pi * (300.0f + 16000.0f * cut * cut) / (float) sr);
+                const long long dest = before ? anchor - (long long) (k + 1) * len : anchor + (long long) k * len;
+                lp[0] = lp[1] = 0.0f;
+                for (int i = 0; i < len; ++i)
+                {
+                    float pos = (float) i * speed;
+                    if (pos >= (float) len - 1.0f) break;
+                    if (rev) pos = (float) (len - 1) - pos;
+                    const int ip = (int) pos; const float fr = pos - (float) ip;
+                    const size_t q0 = (size_t) ((a + ip) & mask), q1 = (size_t) ((a + ip + 1) & mask);
+                    float l = inR[0][q0] + fr * (inR[0][q1] - inR[0][q0]);
+                    float r = inR[1][q0] + fr * (inR[1][q1] - inR[1][q0]);
+                    if (st.stFx == 3 || st.stFx == 4) { lp[0] = l + coef * (lp[0] - l); lp[1] = r + coef * (lp[1] - r); l = lp[0]; r = lp[1]; }
+                    const int remain = (int) ((float) (len - 1) / speed) - i;
+                    const float env = std::min (1.0f, std::min ((float) i, (float) std::max (0, remain)) / (float) fade);
+                    addWet (dest + i, l * g * env, r * g * env);
+                }
+            }
+            juce::ignoreUnused (pk);
+        }
+
+        // Effets posés avant la phrase : préparés dès que le début de phrase est capté
+        void runStartJob() noexcept
+        {
+            if (! startJob.active || t < startJob.readyAt) return;
+            startJob.active = false;
+            const long long s0 = startJob.start;
+            if (startJob.rv)
+            {
+                const int len = startJob.rvLen;
+                const float pk = peakOf (s0, len);
+                const int total = renderReversed (s0, len, st.rvVerb);
+                const float gain = pk / tmpPeak (total) * st.rvLevel * st.amount * 2.0f;
+                const int fo = (int) (sr * 0.006);
+                for (int i = 0; i < total; ++i)
+                {
+                    float g = gain;
+                    if (i > total - fo) g *= (float) (total - i) / (float) fo;
+                    addWet (s0 - total + i, tmpL[(size_t) i] * g, tmpR[(size_t) i] * g);
+                }
+            }
+            if (startJob.st) renderStutter (s0, startJob.stLen, s0, true);
+            if (startJob.bv && ! bvJob.active)
+            {
+                bvJob = {};
+                bvJob.active = true; bvJob.start = s0; bvJob.len = startJob.bvLen;
+                bvJob.grab = (int) (0.16 * sr); bvJob.done = 0;
+            }
+        }
+
+        //------------------------------------------------------------------
+        // Backverb : réverb du début de phrase, calculée par morceaux, posée à
+        // l'envers pour qu'elle « monte » jusqu'au premier mot
+        void runBackverb() noexcept
+        {
+            if (! bvJob.active) return;
+            const int mode = st.bvMode;
+            if (bvJob.done == 0)
+            {
+                float t60 = 0.6f + 3.4f * st.bvDecay, tone = st.bvTone;
+                if (mode == 3) tone *= 0.25f;
+                if (mode == 4) t60 = 8.0f;
+                verb.setup (t60, tone); verb.clear();
+                bvJob.pk = 1.0e-6f;
+            }
+            const int total = bvJob.len;
+            const int chunk = std::min (total - bvJob.done, 6144);
+            for (int i = bvJob.done; i < bvJob.done + chunk; ++i)
+            {
+                float x = 0.0f;
+                if (i < bvJob.grab)
+                {
+                    const size_t q = (size_t) ((bvJob.start + i) & mask);
+                    const float fi = std::min (1.0f, std::min ((float) i, (float) (bvJob.grab - i)) / (float) (sr * 0.004));
+                    x = 0.5f * (inR[0][q] + inR[1][q]) * fi;
+                    if (mode == 2 && 2 * i < bvJob.grab)   // shimmer : la même attaque une octave plus haut
+                    {
+                        const size_t q2 = (size_t) ((bvJob.start + 2 * i) & mask);
+                        x = 0.5f * x + 0.5f * (inR[0][q2] + inR[1][q2]) * 0.5f * fi;
+                    }
+                    bvJob.pk = std::max (bvJob.pk, std::abs (x));
+                }
+                float vl, vr; verb.process (x, vl, vr);
+                tmpL[(size_t) i] = vl; tmpR[(size_t) i] = vr;
+            }
+            bvJob.done += chunk;
+            if (bvJob.done < total) return;
+
+            const float opk = tmpPeak (total);
+            float gain = bvJob.pk / opk * st.bvLevel * st.amount * 2.0f * 0.9f;
+            if (mode == 1) gain *= 0.8f;
+            const int fadeIn = std::max (1, mode == 1 ? total : mode == 4 ? total / 12 : total / 4);
+            const int cut = (int) (sr * (mode == 4 ? 0.002 : 0.006));
+            for (int kk = 0; kk < total; ++kk)
+            {
+                float g = gain;
+                if (kk > total - fadeIn) { const float u = (float) (total - kk) / (float) fadeIn; g *= mode == 1 ? u * u * u : u * u; }
+                if (kk < cut) g *= mode == 4 ? (float) kk / (float) cut : 0.4f + 0.6f * (float) kk / (float) cut;
+                addWet (bvJob.start - 1 - kk, tmpL[(size_t) kk] * g, tmpR[(size_t) kk] * g);
+            }
+            bvJob.active = false;
+        }
+
+        //------------------------------------------------------------------
+        // Petite réverb stéréo dédiée (FDN 8 lignes) pour les rendus
+        struct RenderVerb
+        {
+            std::array<DelayLine, 8> d;
+            std::array<float, 8> fb {}, lp {};
+            std::array<int, 8> len {};
+            float damp = 0.5f;
+            double sr = 48000.0;
+            void prepare (double s) { sr = s; for (auto& x : d) x.prepare ((int) (s * 0.12)); }
+            void clear() { for (auto& x : d) x.reset(); lp.fill (0.0f); }
+            void setup (float t60, float tone)
+            {
+                static constexpr float ms[8] = { 31.3f, 37.9f, 43.1f, 47.7f, 53.3f, 61.1f, 67.9f, 73.7f };
+                for (int k = 0; k < 8; ++k)
+                {
+                    len[(size_t) k] = (int) (ms[k] * 0.001f * (float) sr);
+                    fb[(size_t) k] = std::pow (10.0f, -3.0f * (float) len[(size_t) k] / (t60 * (float) sr));
+                }
+                damp = std::exp (-2.0f * (float) pi * (2500.0f + 9000.0f * tone) / (float) sr);
+            }
+            void process (float x, float& outL, float& outR) noexcept
+            {
+                float o[8];
+                for (int k = 0; k < 8; ++k)
+                {
+                    const float v = d[(size_t) k].tap (len[(size_t) k]);
+                    lp[(size_t) k] = v + damp * (lp[(size_t) k] - v);
+                    o[k] = lp[(size_t) k] * fb[(size_t) k];
+                }
+                for (int h = 1; h < 8; h <<= 1)
+                    for (int i = 0; i < 8; i += h << 1)
+                        for (int j = i; j < i + h; ++j) { const float a = o[j], b = o[j + h]; o[j] = a + b; o[j + h] = a - b; }
+                for (int k = 0; k < 8; ++k) { o[k] *= 0.35355339f; d[(size_t) k].push (o[k] + x * (k & 1 ? 0.4f : -0.4f)); }
+                outL = (o[0] + o[2] + o[4] + o[6]) * 0.5f;
+                outR = (o[1] + o[3] + o[5] + o[7]) * 0.5f;
+            }
+        };
+
+        struct BvJob { bool active = false; long long start = 0; int len = 0, grab = 0, done = 0; float pk = 0; };
+        struct StartJob { bool active = false, bv = false, rv = false, st = false; long long start = 0, readyAt = 0; double gap = 0; int bvLen = 0, rvLen = 0, stLen = 0, stReps = 0; };
+        struct EndJob { bool active = false; long long ws = 0, end = 0, pStart = 0; int idx = 0; };
+
+        Settings st;
+        double sr = 48000.0, tempo = 120.0;
+        int L = 0, hop = 240, hopCount = 0, histPos = 0, activeHops = 0, phraseIdx = 0, autoAlt = 0, crushCount = 0;
+        long long t = 0, mask = 0, phraseStart = 0, lastOnset = 0, lastActive = 0, silence = 1000000, silenceBefore = 0;
+        std::array<std::vector<float>, 2> inR, wet;
+        std::vector<float> dryG, sendG, tmpL, tmpR;
+        std::array<DelayLine, 2> ec;
+        std::array<Biquad, 2> ecLp, ecHp, ecBp;
+        std::array<float, 6> prevDb {};
+        float e2 = 0, speechRef = -50.0f, floorDb = -80.0f, ecTime = 0, wow = 0, crushHold[2] { 0, 0 };
+        bool inPhrase = false;
+        Envelope ms2, duck;
+        RenderVerb verb;
+        BvJob bvJob;
+        StartJob startJob;
+        EndJob endJob;
+    };
+}

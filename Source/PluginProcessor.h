@@ -10,6 +10,7 @@
 #include "dsp/Effects.h"
 #include "dsp/PitchTune.h"
 #include "dsp/Analysis.h"
+#include "dsp/AiFx.h"
 
 // Tampon circulaire sans verrou : audio -> interface (spectre)
 struct ScopeFifo
@@ -104,14 +105,18 @@ public:
 
 private:
     void readParameters();
-    int computeLatency (bool live, int osIndex) const;
+    int computeLatency (bool live, int osIndex, bool ai) const;
     void applyAssistReport (const t2f::dsp::VoiceAnalyzer::Report&);
 
     struct P { std::atomic<float>* v = nullptr; float get() const { return v->load(); } };
     P pBypass, pProfile, pHeavy, pHarm, pLive, pDn, pDeess, pDeessF, pDrv, pDrvDamp, pDeclickOn, pDeclick, pPlosive,
       pResL, pResM, pResH, pClarity, pTune, pScale, pFormant, pSatMode, pSatDrive, pRevMix, pSize, pDelay, pWidth,
       pVoices, pSpread, pDetune, pAir, pCompAmt, pRatio, pAtk, pRel, pDeqDyn, pDeqShelf, pF1, pG1, pF2, pG2, pF3, pG3,
-      pCeil, pLimRel, pLimDrive, pOs, pAutoGain;
+      pCeil, pLimRel, pLimDrive, pOs, pAutoGain,
+      pAiOn, pAiAmt, pAiRate, pBvOn, pBvMode, pBvLen, pBvDecay, pBvTone, pBvLevel,
+      pRvOn, pRvMode, pRvLen, pRvPos, pRvVerb, pRvLevel,
+      pEcOn, pEcMode, pEcStyle, pEcSync, pEcDiv, pEcMs, pEcFb, pEcLevel, pEcPing, pEcLow, pEcHigh, pEcDuck,
+      pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel;
 
     double sr = 48000.0;
     int maxBlock = 512, totalLatency = 0;
@@ -128,17 +133,19 @@ private:
     t2f::dsp::DynamicEQ dynamicEq;
     t2f::dsp::AirShine air;
     t2f::dsp::VocalSpace space;
+    t2f::dsp::AiFx aifx;
     t2f::dsp::TruePeakLimiter limiter;
     t2f::dsp::LoudnessMeter inLoud, preLoud, outLoud;
     t2f::dsp::VoiceAnalyzer inAnalyzer, outAnalyzer;
 
     // chemin direct retardé (bypass), même latence que le traitement
     std::array<t2f::dsp::DelayLine, 2> dryDelay;
-    juce::AudioBuffer<float> dryBuf;
+    juce::AudioBuffer<float> dryBuf, aiSide;
 
     // changements qui modifient la latence : fondu, bascule, fondu
     bool liveActive = false;
     int osActive = 2;
+    bool aiActive = false;
     int fadeState = 0;          // 0 = normal, 1 = fondu de sortie en cours
     juce::SmoothedValue<float> bypassSm, autoGainSm;
     float autoGainDb = 0.0f;
