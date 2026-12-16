@@ -3,6 +3,10 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../Source/PluginEditor.h"
 #include <cstdio>
+#ifdef _WIN32
+ #define popen _popen
+ #define pclose _pclose
+#endif
 
 using namespace t2f::ui;
 
