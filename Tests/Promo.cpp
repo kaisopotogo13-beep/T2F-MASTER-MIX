@@ -27,6 +27,7 @@ namespace
         bool abSplit = true;                    // AVANT / APRÈS au milieu
         bool bypassBefore = false;              // AVANT = son d'origine (bypass)
         bool repeat = false;
+        bool showAi = false;
         bool triple = false;                    // brute / avec T2F / avec T2F + prod (même phrase 3 fois)                    // APRÈS rejoue exactement la même phrase
         std::function<void (T2FMasterMixProcessor&, double /*t*/, double /*dur*/)> automate;
         int kind = 0;                           // 0 module, 1 intro, 2 outro, 3 preset
@@ -214,7 +215,44 @@ int promoMain (const char* voicePath, const char* outDir)
     { Section s; s.kind = 2; s.dur = 7.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
       s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
 
-    if (std::getenv ("T2F_PROMO_3") != nullptr)
+    if (std::getenv ("T2F_PROMO_AI") != nullptr)
+    {
+        S.clear();
+        { Section s; s.kind = 1; s.dur = 4.0; s.abSplit = false; s.title = "AI FX";
+          s.subtitle = juce::String::fromUTF8 ("Backverb • Reverse • Écho • Stutter, placés par l'IA");
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; s.preset = 0; S.push_back (s); }
+        struct Demo { const char* title; const char* sub; std::function<void (T2FMasterMixProcessor&)> cfg; std::vector<const char*> flags; };
+        std::vector<Demo> demos = {
+            { "BACKVERB", "Mode Classique, longueur 1/2 : la réverb monte avant chaque phrase",
+              [] (T2FMasterMixProcessor& p) { setP (p, pid::bvMode, 0); setP (p, pid::bvLength, 2); setP (p, pid::bvLevel, 70); }, { pid::bvOn } },
+            { "REVERSE", "Écho inversé avec réverb, juste après le dernier mot",
+              [] (T2FMasterMixProcessor& p) { setP (p, pid::rvMode, 0); setP (p, pid::rvReverb, 45); setP (p, pid::rvLevel, 60); }, { pid::rvOn } },
+            { "ÉCHO", "1/8 pointée, ping-pong, style Tape, feedback 45 %, toutes les phrases",
+              [] (T2FMasterMixProcessor& p) { setP (p, pid::ecMode, 0); setP (p, pid::ecDiv, 7); setP (p, pid::ecStyle, 1); setP (p, pid::ecFeedback, 45); setP (p, pid::ecLevel, 85); setP (p, pid::aiRate, 1); }, { pid::ecOn } },
+            { "STUTTER", "Dernier mot, 1/16, 4 répétitions, pitch qui monte",
+              [] (T2FMasterMixProcessor& p) { setP (p, pid::stTarget, 0); setP (p, pid::stDiv, 4); setP (p, pid::stRepeats, 4); setP (p, pid::stFx, 1); setP (p, pid::stLevel, 55); }, { pid::stOn } },
+            { "TOUT ENSEMBLE", "Fréquence Auto (IA) : l'IA choisit où mettre chaque effet",
+              [] (T2FMasterMixProcessor& p) { setP (p, pid::bvLength, 2); setP (p, pid::ecDiv, 7); setP (p, pid::rvReverb, 45); }, { pid::bvOn, pid::rvOn, pid::ecOn, pid::stOn } },
+        };
+        for (auto& d : demos)
+        {
+            Section s; s.kind = 4; s.dur = 15.6; s.repeat = true; s.showAi = true; s.preset = 0;
+            s.title = juce::String::fromUTF8 (d.title); s.subtitle = juce::String::fromUTF8 (d.sub);
+            auto cfg = d.cfg; auto flags = d.flags;
+            s.automate = [cfg, flags] (T2FMasterMixProcessor& p, double t, double dd)
+            {
+                setP (p, pid::bypass, 0.0f);
+                setP (p, pid::aiOn, 1.0f); setP (p, pid::aiRate, 0.0f); setP (p, pid::aiAmount, 55.0f);
+                cfg (p);
+                for (auto id : { pid::bvOn, pid::rvOn, pid::ecOn, pid::stOn }) setP (p, id, 0.0f);
+                if (t >= dd * 0.5) for (auto id : flags) setP (p, id, 1.0f);
+            };
+            S.push_back (s);
+        }
+        { Section s; s.kind = 2; s.dur = 5.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+    }
+    else if (std::getenv ("T2F_PROMO_3") != nullptr)
     {
         S.clear();
         { Section s; s.kind = 1; s.dur = 4.0; s.abSplit = false; s.title = juce::String::fromUTF8 ("TA VOIX SONNE PRO");
@@ -276,13 +314,17 @@ int promoMain (const char* voicePath, const char* outDir)
         if (cursor + sec.dur + 0.5 > vlen / SR) cursor = 15.6;
         static juce::StringArray fixedStarts = juce::StringArray::fromTokens (std::getenv ("T2F_STARTS") ? std::getenv ("T2F_STARTS") : "", ",", "");
         static int fixedIdx = 0;
-        if (sec.triple && fixedIdx < fixedStarts.size()) cursor = fixedStarts[fixedIdx++].getDoubleValue();
+        if ((sec.triple || sec.showAi) && fixedIdx < fixedStarts.size()) cursor = fixedStarts[fixedIdx++].getDoubleValue();
         else
         while (loudAt (cursor) < 0.02f && cursor < vlen / SR - sec.dur - 1) cursor += 0.25;
         const double start = cursor; cursor += sec.triple ? sec.dur / 3.0 : sec.repeat ? sec.dur * 0.5 : sec.dur;
 
         auto proc = std::make_unique<T2FMasterMixProcessor>();
         proc->setPlayConfigDetails (2, 2, SR, SPF);
+        struct Tempo : juce::AudioPlayHead { double bpm = 120; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); return i; } };
+        static Tempo tempoHead;
+        if (auto* b = std::getenv ("T2F_BPM")) tempoHead.bpm = std::atof (b);
+        proc->setPlayHead (&tempoHead);
         proc->prepareToPlay (SR, SPF);
         double fakeNow = 0;
         proc->clock = [&fakeNow] { return (juce::int64) (fakeNow * 1000.0); };
@@ -290,10 +332,12 @@ int promoMain (const char* voicePath, const char* outDir)
         if (sec.kind == 5) for (auto id : { pid::dnAmount, pid::clarity, pid::deessAmount, pid::air, pid::compAmount }) setP (*proc, id, 5.0f);
         sec.automate (*proc, 0.0, sec.dur);
         if (sec.kind == 4) setP (*proc, pid::bypass, 1.0f);
+        if (sec.showAi) { sec.automate (*proc, 0.0, sec.dur); proc->prepareToPlay (SR, SPF); }
         if (auto* key = std::getenv ("T2F_KEY"))
             if (auto* sp = proc->apvts.getRawParameterValue (pid::tuneScale); sp != nullptr && sp->load() > 0.5f) setP (*proc, pid::tuneScale, (float) std::atoi (key));
         std::unique_ptr<T2FMasterMixEditor> ed (dynamic_cast<T2FMasterMixEditor*> (proc->createEditor()));
         ed->setSize (T2FMasterMixEditor::baseW, T2FMasterMixEditor::baseH);
+        if (sec.showAi) ed->openAiPanel();
 
         const juce::AudioBuffer<float>& src = sec.prep == 1 ? voice : sec.prep == 2 ? roomy : voice;
         const int L = proc->getLatencySamples();
