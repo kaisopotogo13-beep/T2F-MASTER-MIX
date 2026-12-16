@@ -69,6 +69,7 @@ private:
     {
         explicit AiFxPanel (T2FMasterMixEditor& e);
         void paint (juce::Graphics&) override;
+        bool hitTest (int, int y) override { return y >= 154; }   // l'en-tête reste utilisable
         void resized() override;
         void mouseDown (const juce::MouseEvent&) override {}
         T2FMasterMixEditor& ed;

@@ -109,6 +109,11 @@ namespace t2f::ui
                     gr.addColour (0.7, juce::Colour (0xffff9f40));
                     neonStroke (g, arc, gr, w, glow);
                 }
+                else if (hasAccent)
+                {
+                    juce::ColourGradient gr (accent.darker (0.3f), c.x - rArc, c.y + rArc, accent.brighter (0.4f), c.x + rArc, c.y - rArc, false);
+                    neonStroke (g, arc, gr, w, glow);
+                }
                 else neonStroke (g, arc, blueToPink (c.x - rArc, c.y + rArc, c.x + rArc, c.y - rArc), w, glow);
             }
 
@@ -130,8 +135,11 @@ namespace t2f::ui
 
         std::function<void()> onGestureStart;
         void startedDragging() override { if (onGestureStart) onGestureStart(); }
+        void setAccent (juce::Colour c) { accent = c; hasAccent = true; repaint(); }
 
     private:
+        juce::Colour accent;
+        bool hasAccent = false;
         static float scaleHint (juce::Graphics& g)
         {
             return std::max (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
@@ -248,7 +256,10 @@ namespace t2f::ui
     class NeonCheck : public juce::ToggleButton
     {
     public:
-        enum class Style { check, radio, monitor };
+        enum class Style { check, radio, monitor, toggle };
+        juce::Colour accent = col::cyan;
+        float textSize = 17.0f;
+        bool titleStyle = false;
         NeonCheck (APVTS& s, const juce::String& id, const juce::String& caption, Style st = Style::check) : style (st)
         {
             setButtonText (caption);
@@ -259,9 +270,29 @@ namespace t2f::ui
         {
             auto b = getLocalBounds().toFloat();
             const bool on = getToggleState();
-            const float sz = 17.0f;
+            const float sz = titleStyle ? 22.0f : 17.0f;
             auto box = juce::Rectangle<float> (b.getX() + 1, b.getCentreY() - sz * 0.5f, sz, sz);
             float textX = box.getRight() + 14.0f;
+            if (style == Style::toggle)
+            {
+                // interrupteur à glissière néon
+                const auto tr = juce::Rectangle<float> (b.getX() + 1, b.getCentreY() - 13.0f, 52.0f, 26.0f);
+                if (on)
+                {
+                    juce::ColourGradient gr (col::pink, tr.getX(), 0, col::cyan, tr.getRight(), 0, false);
+                    g.setGradientFill (gr); g.fillRoundedRectangle (tr, 13.0f);
+                    neonBox (g, tr, 13.0f, col::pink, 0.7f);
+                }
+                else { g.setColour (juce::Colour (0xff2d333f)); g.fillRoundedRectangle (tr, 13.0f); g.setColour (juce::Colour (0xff5c6475)); g.drawRoundedRectangle (tr, 13.0f, 1.2f); }
+                const float kx = on ? tr.getRight() - 24.0f : tr.getX() + 3.0f;
+                g.setColour (juce::Colours::white.withAlpha (on ? 0.95f : 0.6f));
+                g.fillEllipse (kx, tr.getY() + 3.0f, 20.0f, 20.0f);
+                textX = tr.getRight() + 14.0f;
+                g.setColour (juce::Colour (0xffeef1f7));
+                g.setFont (font (textSize, W::semibold));
+                g.drawText (getButtonText(), juce::Rectangle<float> (textX, b.getY(), b.getRight() - textX, b.getHeight()), juce::Justification::centredLeft);
+                return;
+            }
             if (style == Style::monitor)
             {
                 juce::Path p;
@@ -281,8 +312,9 @@ namespace t2f::ui
                 const float rad = style == Style::radio ? sz * 0.5f : 4.0f;
                 if (on)
                 {
-                    neonBox (g, box, rad, col::cyan, 1.0f);
-                    neonDot (g, box.getCentre(), style == Style::radio ? 4.0f : 4.5f, col::cyan, 0.9f);
+                    neonBox (g, box, rad, accent, 1.0f);
+                    if (titleStyle) { g.setColour (accent); g.fillRoundedRectangle (box.reduced (5.0f), 2.5f); }
+                    else neonDot (g, box.getCentre(), style == Style::radio ? 4.0f : 4.5f, accent, 0.9f);
                 }
                 else
                 {
@@ -290,9 +322,16 @@ namespace t2f::ui
                     g.drawRoundedRectangle (box, rad, 1.5f);
                 }
             }
+            const auto tr = juce::Rectangle<float> (textX, b.getY(), b.getRight() - textX, b.getHeight());
+            if (titleStyle)
+            {
+                g.setFont (font (textSize, W::bold));
+                neonText (g, getButtonText(), tr, juce::Justification::centredLeft, accent, on ? 0.8f : 0.35f);
+                return;
+            }
             g.setColour (on && style == Style::monitor ? col::cyan : juce::Colour (0xffdfe3ec));
-            g.setFont (font (17.0f, W::medium));
-            g.drawText (getButtonText(), juce::Rectangle<float> (textX, b.getY(), b.getRight() - textX, b.getHeight()), juce::Justification::centredLeft);
+            g.setFont (font (textSize, W::medium));
+            g.drawText (getButtonText(), tr, juce::Justification::centredLeft);
         }
     private:
         Style style;
@@ -388,9 +427,9 @@ namespace t2f::ui
         void paint (juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat().reduced (1.0f);
-            g.setColour (juce::Colour (0xff12151c)); g.fillRoundedRectangle (r, 7.0f);
-            g.setColour (accent.withAlpha (over ? 0.9f : 0.45f)); g.drawRoundedRectangle (r, 7.0f, 1.3f);
-            g.setFont (font (r.getHeight() * 0.48f, W::semibold));
+            g.setColour (juce::Colour (0xff12151c).interpolatedWith (accent, 0.10f)); g.fillRoundedRectangle (r, 8.0f);
+            g.setColour (accent.withAlpha (over ? 0.9f : 0.5f)); g.drawRoundedRectangle (r, 8.0f, 1.4f);
+            g.setFont (font (r.getHeight() * 0.56f, W::semibold));
             g.setColour (col::text);
             g.drawFittedText (param->getCurrentChoiceName(), r.reduced (12, 0).withTrimmedRight (18).toNearestInt(), juce::Justification::centredLeft, 1);
             juce::Path a; const float cx = r.getRight() - 16, cy = r.getCentreY();

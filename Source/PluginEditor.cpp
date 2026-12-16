@@ -82,7 +82,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     licenseBtn.setTooltip (juce::String::fromUTF8 ("Licence : activer T2F MASTER MIX"));
     root.addAndMakeVisible (aiBtn);
     aiBtn.accent = col::pink;
-    aiBtn.onClick = [this] { openAiPanel(); };
+    aiBtn.onClick = [this] { if (aiPanel.isVisible()) aiPanel.setVisible (false); else openAiPanel(); };
     aiBtn.setTooltip (juce::String::fromUTF8 ("AI FX : backverb, reverse, échos et stutter placés automatiquement"));
     root.addChildComponent (aiPanel);
     root.addChildComponent (licensePanel);
@@ -428,8 +428,8 @@ void T2FMasterMixEditor::timerCallback()
     scaleBtn.repaint(); voicesBtn.repaint(); osBtn.repaint();
     overlay.repaint();
     if (++licenseTick % 60 == 0) updateLicenseButton();
-    if (aiPanel.isVisible() && licenseTick % 4 == 0) aiPanel.repaint();
-    { const bool on = proc.apvts.getRawParameterValue (pid::aiOn)->load() > 0.5f; if (aiBtn.lit != on) { aiBtn.lit = on; aiBtn.repaint(); } }
+    if (aiPanel.isVisible() && licenseTick % 2 == 0) aiPanel.repaint();
+    { const bool on = aiPanel.isVisible(); if (aiBtn.lit != on) { aiBtn.lit = on; aiBtn.repaint(); } }
 }
 
 //==============================================================================
@@ -638,131 +638,229 @@ void T2FMasterMixEditor::LicensePanel::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// Panneau AI FX
+// Panneau AI FX (design T2F : section du haut + 4 colonnes colorées)
 namespace
 {
-    constexpr int aiX = 70, aiY = 150, aiW = 1788, aiH = 960;
-    constexpr int colW = 430, colGap = 16, colY = 360;
-    int colX (int c) { return aiX + 22 + c * (colW + colGap); }
+    // la maquette est dessinée pour un corps commençant à y = 147 ; on la cale sous l'en-tête réel
+    constexpr float panelTop = 166.0f;
+    inline float Y (float v) { return panelTop + (v - 147.0f) * 0.982f; }
+    inline int Yi (float v) { return juce::roundToInt (Y (v)); }
+    constexpr int colXs[4] = { 30, 502, 975, 1447 };
+    constexpr int colW = 450;
+    const juce::Colour colAccent[4] = { juce::Colour (0xff3fe0e6), juce::Colour (0xffb06cff), juce::Colour (0xff3aa8ff), juce::Colour (0xffffa53a) };
 }
 
 T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
 {
     auto& s = ed.proc.apvts;
-    // potards : colonne (0 backverb, 1 reverse, 2 écho, 3 stutter), rangée
+    // potards : colonne, centre x relatif, centre y (maquette)
     kspec = {
-        { pid::bvDecay,  "TAILLE",     0, 0 }, { pid::bvTone,  "COULEUR",  0, 1 }, { pid::bvLevel, "VOLUME",  0, 2 },
-        { pid::rvReverb, juce::String::fromUTF8 ("RÉVERB"), 1, 0 }, { pid::rvLevel, "VOLUME", 1, 1 },
-        { pid::ecFeedback, "FEEDBACK", 2, 0 }, { pid::ecLevel, "VOLUME",  2, 1 }, { pid::ecTimeMs, "TEMPS LIBRE", 2, 2 },
-        { pid::ecLowCut, "COUPE-BAS",  2, 3 }, { pid::ecHighCut, "COUPE-HAUT", 2, 4 },
+        { pid::bvDecay,  "TAILLE",  0, 0 }, { pid::bvTone,  "COULEUR", 0, 1 }, { pid::bvLevel, "VOLUME", 0, 2 },
+        { pid::rvReverb, juce::String::fromUTF8 ("RÉVERB"), 1, 3 }, { pid::rvLevel, "VOLUME", 1, 4 },
+        { pid::ecFeedback, "FEEDBACK", 2, 0 }, { pid::ecLevel, "VOLUME", 2, 1 }, { pid::ecTimeMs, "TEMPS LIBRE", 2, 2 },
+        { pid::ecLowCut, "COUPE-BAS", 2, 5 }, { pid::ecHighCut, "COUPE-HAUT", 2, 6 },
         { pid::stRepeats, juce::String::fromUTF8 ("RÉPÉTITIONS"), 3, 0 }, { pid::stDecay, "FEEDBACK", 3, 1 }, { pid::stLevel, "VOLUME", 3, 2 },
         { pid::aiAmount, juce::String::fromUTF8 ("INTENSITÉ"), -1, 0 },
     };
     for (auto& k : kspec)
     {
         auto* kn = knobs.add (new ImageKnob (s, k.id, knobImage (k.id == pid::aiAmount ? kBig : kSmall), ImageKnob::Ring::neon));
+        if (k.col >= 0) kn->setAccent (colAccent[k.col]);
         kn->onGestureStart = [this] { ed.proc.undo.beginNewTransaction(); };
         addAndMakeVisible (kn);
     }
-    // sélecteurs : rangées de 64 px sous l'en-tête de colonne
-    auto pick = [&] (const char* id, int c, int row, juce::Colour a = col::cyan)
+    auto pick = [&] (const char* id, int c, int row)
     {
-        pickerSpec.push_back ({ id, { colX (c) + 150, colY + 70 + row * 58, colW - 170, 44 } });
-        addAndMakeVisible (pickers.add (new ChoicePicker (s, id, a)));
+        pickerSpec.push_back ({ id, { colXs[c] + 159, Yi (626.0f + row * 56.0f) - 20, 268, 40 } });
+        addAndMakeVisible (pickers.add (new ChoicePicker (s, id, colAccent[c])));
     };
     pick (pid::bvMode, 0, 0);   pick (pid::bvLength, 0, 1);
     pick (pid::rvMode, 1, 0);   pick (pid::rvLength, 1, 1); pick (pid::rvPosition, 1, 2);
     pick (pid::ecMode, 2, 0);   pick (pid::ecStyle, 2, 1);  pick (pid::ecDiv, 2, 2);
     pick (pid::stTarget, 3, 0); pick (pid::stDiv, 3, 1);    pick (pid::stFx, 3, 2);
-    pickerSpec.push_back ({ pid::aiRate, { aiX + 640, aiY + 92, 340, 48 } });
-    addAndMakeVisible (pickers.add (new ChoicePicker (s, pid::aiRate, col::pink)));
+    pickerSpec.push_back ({ pid::aiRate, { 690, Yi (232.0f), 366, 46 } });
+    addAndMakeVisible (pickers.add (new ChoicePicker (s, pid::aiRate, col::cyan)));
 
-    // interrupteurs
-    auto chk = [&] (const char* id, const juce::String& cap, juce::Rectangle<int> r)
+    auto chk = [&] (const char* id, const juce::String& cap, juce::Rectangle<int> r, NeonCheck::Style stl, juce::Colour a, float size, bool title)
     {
         checkRects.push_back (r);
-        addAndMakeVisible (checks.add (new NeonCheck (s, id, cap)));
+        auto* c = checks.add (new NeonCheck (s, id, cap, stl));
+        c->accent = a; c->textSize = size; c->titleStyle = title;
+        addAndMakeVisible (c);
     };
-    chk (pid::aiOn, juce::String::fromUTF8 ("ACTIVER AI FX"), { aiX + 40, aiY + 98, 240, 36 });
-    chk (pid::bvOn, "BACKVERB", { colX (0) + 20, colY + 14, 260, 36 });
-    chk (pid::rvOn, "REVERSE", { colX (1) + 20, colY + 14, 260, 36 });
-    chk (pid::ecOn, juce::String::fromUTF8 ("ÉCHO"), { colX (2) + 20, colY + 14, 260, 36 });
-    chk (pid::stOn, "STUTTER", { colX (3) + 20, colY + 14, 260, 36 });
-    chk (pid::ecSync, "SYNC TEMPO", { colX (2) + 20, colY + 248, 190, 32 });
-    chk (pid::ecPingPong, "PING-PONG", { colX (2) + 220, colY + 248, 190, 32 });
-    chk (pid::ecDuck, "DUCKING", { colX (2) + 20, colY + 284, 190, 32 });
-
-    addAndMakeVisible (closeBtn);
-    closeBtn.onClick = [this] { setVisible (false); };
+    chk (pid::aiOn, juce::String::fromUTF8 ("ACTIVER AI FX"), { 47, Yi (255.0f) - 18, 300, 36 }, NeonCheck::Style::toggle, col::pink, 21.0f, false);
+    const char* titles[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER" };
+    const char* ids[] = { pid::bvOn, pid::rvOn, pid::ecOn, pid::stOn };
+    for (int c = 0; c < 4; ++c)
+        chk (ids[c], juce::String::fromUTF8 (titles[c]), { colXs[c] + 22, Yi (555.0f) - 18, 300, 36 }, NeonCheck::Style::check, colAccent[c], 26.0f, true);
+    chk (pid::ecSync, "SYNC TEMPO", { colXs[2] + 23, Yi (785.0f) - 14, 200, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
+    chk (pid::ecPingPong, "PING-PONG", { colXs[2] + 234, Yi (785.0f) - 14, 200, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
+    chk (pid::ecDuck, "DUCKING", { colXs[2] + 23, Yi (814.0f) - 14, 200, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
+    juce::ignoreUnused (closeBtn);
 }
 
 void T2FMasterMixEditor::AiFxPanel::resized()
 {
+    // positions des potards (centre x relatif à la colonne, centre y de la maquette)
+    struct Pos { float x, y; };
+    const Pos slots[7] = { { 90, 880 }, { 224, 880 }, { 358, 880 }, { 157, 880 }, { 291, 880 }, { 157, 1032 }, { 291, 1032 } };
     for (int i = 0; i < (int) kspec.size(); ++i)
     {
         auto& k = kspec[(size_t) i];
-        if (k.col < 0) { knobs[i]->setBounds (aiX + 1150, aiY + 62, 110, 110); continue; }
-        // 3 potards par ligne (2 lignes pour l'écho), centrés dans la colonne
-        int n = 0; for (auto& q : kspec) if (q.col == k.col) ++n;
-        const int perRow = 3, r = k.row / perRow, c = k.row % perRow;
-        const int inRow = std::min (perRow, n - r * perRow);
-        const int sz = 92, cw = 128;
-        const int x0 = colX (k.col) + (colW - inRow * cw) / 2;
-        const int top = k.col == 2 ? colY + 352 : colY + 400;
-        knobs[i]->setBounds (x0 + c * cw + (cw - sz) / 2, top + r * 170, sz, sz);
+        if (k.col < 0) { const int d = 152; knobs[i]->setBounds (1305 - d / 2, Yi (235.0f) - d / 2, d, d); continue; }
+        auto p = slots[k.row];
+        if (k.col == 2 && k.row <= 2) p.x += 1.0f;
+        const int d = 110;
+        knobs[i]->setBounds (colXs[k.col] + juce::roundToInt (p.x) - d / 2, Yi (p.y) - d / 2, d, d);
     }
     for (int i = 0; i < pickers.size(); ++i) pickers[i]->setBounds (pickerSpec[(size_t) i].second);
     for (int i = 0; i < checks.size(); ++i) checks[i]->setBounds (checkRects[(size_t) i]);
-    closeBtn.setBounds (aiX + aiW - 200, aiY + 96, 160, 44);
 }
 
 void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::black.withAlpha (0.74f));
-    const juce::Rectangle<float> box ((float) aiX, (float) aiY, (float) aiW, (float) aiH);
-    juce::ColourGradient bg (juce::Colour (0xff1e2330), 0, box.getY(), juce::Colour (0xff161a22), 0, box.getBottom(), false);
-    g.setGradientFill (bg); g.fillRoundedRectangle (box, 16.0f);
-    neonBox (g, box, 16.0f, col::pink, 0.9f);
+    // fond du corps (cache l'interface principale, l'en-tête reste visible)
+    {
+        juce::ColourGradient bg (juce::Colour (0xff1c212b), 0, panelTop - 10, juce::Colour (0xff141821), 0, (float) baseH, false);
+        g.setGradientFill (bg);
+        g.fillRect (juce::Rectangle<float> (0, panelTop - 12, (float) baseW, (float) baseH - panelTop + 12));
+    }
 
-    g.setFont (font (36.0f, W::bold));
-    neonText (g, "AI FX", { (float) aiX + 40, (float) aiY + 26, 160, 50 }, juce::Justification::centredLeft, col::pink);
-    g.setFont (font (20.0f, W::medium)); g.setColour (col::label);
+    // ---- section du haut
+    const juce::Rectangle<float> top (24, Y (147), 1881, Y (490) - Y (147));
+    g.setColour (juce::Colour (0xff1a1f29)); g.fillRoundedRectangle (top, 16.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (top, 16.0f, 1.2f);
+
+    g.setFont (font (46.0f, W::bold));
+    {
+        juce::ColourGradient gr (col::pink, 47, 0, col::cyan, 190, 0, false);
+        g.setGradientFill (gr);
+        g.drawText ("AI FX", juce::Rectangle<float> (47, Y (166), 170, 52), juce::Justification::centredLeft);
+    }
+    g.setFont (font (22.0f, W::medium)); g.setColour (col::text);
     g.drawText (juce::String::fromUTF8 ("EFFETS AUTOMATIQUES  •  l'IA repère les phrases et place les effets au bon endroit"),
-                juce::Rectangle<float> ((float) aiX + 170, (float) aiY + 36, 1100, 30), juce::Justification::centredLeft);
-    g.setFont (font (17.0f, W::semibold)); g.setColour (col::label);
-    g.drawText (juce::String::fromUTF8 ("FRÉQUENCE"), juce::Rectangle<float> ((float) aiX + 520, (float) aiY + 102, 110, 30), juce::Justification::centredRight);
-    g.drawText (juce::String::fromUTF8 ("INTENSITÉ"), juce::Rectangle<float> ((float) aiX + 1265, (float) aiY + 102, 120, 30), juce::Justification::centredLeft);
-    g.setFont (font (15.0f, W::medium)); g.setColour (col::dim);
-    g.drawFittedText (juce::String::fromUTF8 ("Pour le mixage : ajoute 2 s de latence (compensée par ton logiciel). Coupé en LIVE MONITOR."),
-                      juce::Rectangle<int> (aiX + 40, aiY + 140, 900, 24), juce::Justification::centredLeft, 1);
+                juce::Rectangle<float> (182, Y (172), 1100, 32), juce::Justification::centredLeft);
+    g.setFont (font (20.0f, W::semibold)); g.setColour (col::label);
+    g.drawText (juce::String::fromUTF8 ("FRÉQUENCE :"), juce::Rectangle<float> (520, Y (255) - 16, 160, 32), juce::Justification::centredRight);
+    g.setFont (font (21.0f, W::semibold)); g.setColour (col::text);
+    g.drawText (juce::String::fromUTF8 ("INTENSITÉ"), juce::Rectangle<float> (1385, Y (235) - 16, 200, 32), juce::Justification::centredLeft);
 
-    static const char* titles[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER" };
+    g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (47, Y (306), 1834, 1.2f));
+    g.setFont (font (20.0f, W::semibold)); g.setColour (col::label);
+    g.drawText (juce::String::fromUTF8 ("DÉTECTION DE PHRASES (IA)"), juce::Rectangle<float> (47, Y (320), 500, 26), juce::Justification::centredLeft);
+
+    // ---- affichage des phrases et des effets placés
+    {
+        const juce::Rectangle<float> wb (47, Y (351), 1834, Y (447) - Y (351));
+        g.setColour (juce::Colour (0xff10141b)); g.fillRoundedRectangle (wb, 10.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (wb, 10.0f, 1.0f);
+        t2f::dsp::AiFx::Display d;
+        ed.proc.getAiDisplay (d);
+        const double span = 8.0;
+        const double t1 = (double) d.now / d.sr, t0 = t1 - span;
+        auto xOf = [&] (double t) { return wb.getX() + (float) ((t - t0) / span) * wb.getWidth(); };
+        // grille (1 s)
+        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        for (double tt = std::ceil (t0); tt < t1; tt += 1.0) g.fillRect (juce::Rectangle<float> (xOf (tt), wb.getY() + 4, 1.0f, wb.getHeight() - 8));
+        const float cy = wb.getCentreY(), hh = wb.getHeight() * 0.42f;
+        g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (juce::Rectangle<float> (wb.getX() + 6, cy, wb.getWidth() - 12, 1.0f));
+        // couleur de chaque colonne de pixels selon les effets
+        const int W = (int) wb.getWidth();
+        const juce::String names[4] = { "[BACKVERB]", "[REVERSE]", juce::String::fromUTF8 ("[ÉCHO]"), "[STUTTER]" };
+        std::vector<int> typeAt ((size_t) W, -1);
+        for (auto& m : d.marks)
+        {
+            if (m.type < 0) continue;
+            const double a = (double) m.a / d.sr, b = (double) m.b / d.sr;
+            if (b < t0 || a > t1) continue;
+            for (int x = std::max (0, (int) (xOf (a) - wb.getX())); x < std::min (W, (int) (xOf (b) - wb.getX())); ++x) typeAt[(size_t) x] = m.type;
+        }
+        const bool any = d.now > 0;
+        if (any)
+            for (int x = 0; x < W; x += 2)
+            {
+                const double tt = t0 + span * x / W;
+                const long long bin = (long long) std::floor (tt * d.sr / t2f::dsp::AiFx::envStep);
+                if (bin < 0 || tt > t1) continue;
+                const float v = std::min (1.0f, std::sqrt (d.env[(size_t) (bin % t2f::dsp::AiFx::envBins)]) * 1.4f);
+                const int ty = typeAt[(size_t) x];
+                g.setColour (ty >= 0 ? colAccent[ty].withAlpha (0.9f) : juce::Colour (0xff8a93a5).withAlpha (0.55f));
+                g.fillRect (juce::Rectangle<float> (wb.getX() + x, cy - v * hh, 1.6f, std::max (1.0f, 2 * v * hh)));
+            }
+        // zones + repères
+        for (auto& m : d.marks)
+        {
+            if (m.type < 0) continue;
+            const double a = (double) m.a / d.sr, b = (double) m.b / d.sr;
+            if (b < t0 || a > t1) continue;
+            const float xa = std::max (wb.getX(), xOf (a)), xb = std::min (wb.getRight(), xOf (b));
+            const auto c = colAccent[m.type];
+            g.setColour (c.withAlpha (0.13f)); g.fillRect (juce::Rectangle<float> (xa, wb.getY() + 2, xb - xa, wb.getHeight() - 4));
+            for (float x : { xa, xb })
+            {
+                g.setColour (c); g.fillRect (juce::Rectangle<float> (x - 1.0f, wb.getY() + 2, 2.0f, wb.getHeight() - 4));
+                juce::Path tri; tri.addTriangle (x - 6, wb.getY() + 2, x + 6, wb.getY() + 2, x, wb.getY() + 10);
+                tri.addTriangle (x - 6, wb.getBottom() - 2, x + 6, wb.getBottom() - 2, x, wb.getBottom() - 10);
+                g.fillPath (tri);
+            }
+            g.setFont (font (16.0f, W::semibold)); g.setColour (c);
+            g.drawText (names[m.type], juce::Rectangle<float> (xa + 10, wb.getY() + 6, 200, 20), juce::Justification::centredLeft);
+        }
+        if (! any || ! ed.proc.apvts.getRawParameterValue (pid::aiOn)->load())
+        {
+            g.setFont (font (17.0f, W::medium)); g.setColour (col::dim);
+            g.drawText (juce::String::fromUTF8 ("Active AI FX et lance la lecture : les effets placés par l'IA s'affichent ici"), wb, juce::Justification::centred);
+        }
+    }
+    g.setFont (font (16.0f, W::medium)); g.setColour (col::dim);
+    g.drawText (juce::String::fromUTF8 ("Pour le mixage : ajoute 2 s de latence (compensée par ton logiciel). Coupé en LIVE MONITOR."),
+                juce::Rectangle<float> (47, Y (456), 1100, 22), juce::Justification::centredLeft);
+
+    // ---- les 4 colonnes
     static const char* subs[] = { "réverb inversée qui monte avant la phrase", "le mot rejoué à l'envers",
                                   "écho au tempo sur la fin de phrase", "voix hachée « c-c-c-c'est »" };
-    const juce::Colour accents[] = { col::cyan, col::violet, col::blue, col::orange };
     static const char* labels[4][3] = { { "MODE", "LONGUEUR", "" }, { "MODE", "LONGUEUR", "POSITION" },
                                         { "MODE", "STYLE", "DIVISION" }, { "CIBLE", "DIVISION", "FX" } };
     for (int c = 0; c < 4; ++c)
     {
-        const juce::Rectangle<float> cb ((float) colX (c), (float) colY - 20, (float) colW, (float) (aiY + aiH - colY - 6));
-        g.setColour (juce::Colour (0xff12151c).withAlpha (0.7f)); g.fillRoundedRectangle (cb, 12.0f);
-        neonBox (g, cb, 12.0f, accents[c], 0.45f);
-        g.setFont (font (14.0f, W::medium)); g.setColour (col::dim);
-        g.drawText (juce::String::fromUTF8 (subs[c]), juce::Rectangle<float> (cb.getX() + 22, (float) colY + 46, colW - 40, 20), juce::Justification::centredLeft);
-        g.setFont (font (16.0f, W::semibold)); g.setColour (col::label);
+        const auto a = colAccent[c];
+        const juce::Rectangle<float> cb ((float) colXs[c], Y (519), (float) colW, Y (1114) - Y (519));
+        juce::ColourGradient fill (a.withAlpha (0.20f).overlaidWith (juce::Colour (0x00000000)), 0, cb.getY(), a.withAlpha (0.07f), 0, cb.getBottom(), false);
+        g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (cb, 18.0f);
+        g.setGradientFill (fill); g.fillRoundedRectangle (cb, 18.0f);
+        neonBox (g, cb, 18.0f, a, 0.85f);
+        g.setFont (font (17.0f, W::medium)); g.setColour (col::label);
+        g.drawText (juce::String::fromUTF8 (subs[c]), juce::Rectangle<float> (cb.getX() + 22, Y (581) - 11, colW - 40, 22), juce::Justification::centredLeft);
+        g.setFont (font (20.0f, W::medium)); g.setColour (col::label);
         for (int r = 0; r < 3; ++r)
-            if (*labels[c][r]) g.drawText (juce::String::fromUTF8 (labels[c][r]), juce::Rectangle<float> (cb.getX() + 22, (float) (colY + 70 + r * 58), 120, 44), juce::Justification::centredLeft);
+            if (*labels[c][r]) g.drawText (juce::String::fromUTF8 (labels[c][r]), juce::Rectangle<float> (cb.getX() + 22, Y (626.0f + r * 56.0f) - 16, 130, 32), juce::Justification::centredLeft);
     }
-    // étiquettes des potards
-    g.setFont (font (16.0f, W::semibold)); g.setColour (col::label);
+    // étiquettes et valeurs des potards
     for (int i = 0; i < (int) kspec.size(); ++i)
     {
-        if (kspec[(size_t) i].col < 0) continue;
+        const auto& k = kspec[(size_t) i];
+        if (k.col < 0) continue;
         const auto b = knobs[i]->getBounds().toFloat();
-        g.drawText (kspec[(size_t) i].label, juce::Rectangle<float> (b.getCentreX() - 70, b.getBottom() + 8, 140, 18), juce::Justification::centred);
-        auto* prm = ed.proc.apvts.getParameter (kspec[(size_t) i].id);
-        g.setColour (col::cyan.withAlpha (0.85f));
-        g.drawText (prm->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 70, b.getBottom() + 28, 140, 18), juce::Justification::centred);
-        g.setColour (col::label);
+        g.setFont (font (19.0f, W::semibold)); g.setColour (col::text);
+        g.drawText (k.label, juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() - 6, 160, 22), juce::Justification::centred);
+        g.setFont (font (19.0f, W::semibold)); g.setColour (colAccent[k.col]);
+        g.drawText (ed.proc.apvts.getParameter (k.id)->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 15, 160, 22), juce::Justification::centred);
+    }
+
+    // ---- barre d'état
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (0, Y (1128), (float) baseW, 1.0f));
+        const auto& p = ed.proc;
+        const juce::String os = t2f::osChoices[juce::jlimit (0, 3, p.getOversampling())];
+        const juce::String lat = juce::String (p.getTotalLatency() * 1000.0 / std::max (1.0, p.getCurrentSampleRate()), 1) + " ms";
+        juce::AttributedString as;
+        auto add = [&] (const juce::String& t, juce::Colour c) { as.append (t, font (16.0f, W::medium), c); };
+        add ("OVERSAMPLING : ", col::label); add (os, col::cyan); add ("   |   LATENCY : ", col::label); add (lat, col::cyan);
+        add ("  (COMPENSATED)   |   ", col::label);
+        add ("AUTO-GAIN", p.apvts.getRawParameterValue (pid::autoGain)->load() > 0.5f ? col::text : col::dim);
+        add ("   |   ", col::label);
+        add ("LIVE MONITOR", p.apvts.getRawParameterValue (pid::liveMonitor)->load() > 0.5f ? col::cyan : col::dim);
+        as.setJustification (juce::Justification::centredRight);
+        as.draw (g, juce::Rectangle<float> (900, Y (1141) - 12, 998, 24));
     }
 }

@@ -102,6 +102,8 @@ public:
     const t2f::dsp::DynamicEQ& dynEq() const { return dynamicEq; }
     double getCurrentSampleRate() const { return sr; }
     int getTotalLatency() const { return totalLatency; }
+    void getAiDisplay (t2f::dsp::AiFx::Display& d) const { aifx.getDisplay (d); }
+    int getOversampling() const { return osActive; }
 
 private:
     void readParameters();

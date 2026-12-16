@@ -69,10 +69,21 @@ namespace t2f::dsp
             inPhrase = false; silence = 1000000; activeHops = 0;
             speechRef = -50.0f; floorDb = -80.0f; prevDb.fill (-100.0f);
             phraseIdx = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
+            { const juce::SpinLock::ScopedLockType sl (logLock); marks.fill ({}); envHist.fill (0.0f); markW = 0; outNow = 0; }
             duck.env = 0; wow = 0; crushHold[0] = crushHold[1] = 0; crushCount = 0;
         }
 
         int getLatency() const noexcept { return L; }
+
+        // ---- affichage « détection de phrases » (lu par l'interface)
+        struct Marker { long long a = 0, b = 0; int type = -1; };   // 0 backverb, 1 reverse, 2 écho, 3 stutter
+        static constexpr int envBins = 2048, envStep = 512;
+        struct Display { long long now = 0; double sr = 48000.0; std::array<float, envBins> env {}; std::array<Marker, 24> marks {}; };
+        void getDisplay (Display& d) const
+        {
+            const juce::SpinLock::ScopedLockType sl (logLock);
+            d.now = outNow; d.sr = sr; d.env = envHist; d.marks = marks;
+        }
         void setTempo (double bpm) { if (bpm > 30.0 && bpm < 300.0) tempo = bpm; }
         void setSettings (const Settings& s)
         {
@@ -121,6 +132,13 @@ namespace t2f::dsp
                     dl += wet[0][r]; dr += wet[1][r];
                 }
                 wet[0][r] = wet[1][r] = 0.0f; dryG[r] = 1.0f; sendG[r] = 0.0f;
+                envPk = std::max (envPk, std::abs (o >= 0 ? 0.5f * (inR[0][r] + inR[1][r]) : 0.0f));
+                if (++envCnt >= envStep)
+                {
+                    const juce::SpinLock::ScopedTryLockType tl (logLock);
+                    if (tl.isLocked()) { envHist[(size_t) (((o / envStep) % envBins + envBins) % envBins)] = envPk; outNow = o; }
+                    envCnt = 0; envPk = 0.0f;
+                }
 
                 // ---- écho : ping-pong, filtres et couleur dans la boucle
                 float mod = 0.0f;
@@ -271,12 +289,21 @@ namespace t2f::dsp
                     doSt = doSt && ! doEcho && ! (canRev && doRev);
                 }
             }
+            if (doEcho) addMark (2, endJob.ws, endJob.end + (long long) (2.0 * ecTime));
             if (doEcho) scheduleSend (st.ecMode == 1 ? std::max (endJob.pStart, endJob.end - (long long) (sr * 1.2)) : endJob.ws, endJob.end);
             if (doRev) renderReverseEnd();
             if (doSt) renderStutter (endJob.end - stSlice(), stSlice(), endJob.end, false);
         }
 
         int stSlice() const noexcept { return (int) (std::min (0.3, beatSec() * stDivBeats[juce::jlimit (0, 7, st.stDiv)]) * sr); }
+
+        void addMark (int type, long long a, long long b) noexcept
+        {
+            const juce::SpinLock::ScopedTryLockType tl (logLock);
+            if (! tl.isLocked()) return;
+            marks[(size_t) markW] = { a, b, type };
+            markW = (markW + 1) % (int) marks.size();
+        }
 
         void scheduleSend (long long a, long long b) noexcept
         {
@@ -364,6 +391,7 @@ namespace t2f::dsp
                 if (i > total - fo) g *= (float) (total - i) / (float) fo;
                 addWet (dest + i, tmpL[(size_t) i] * g, tmpR[(size_t) i] * g);
             }
+            addMark (1, dest, dest + total);
         }
 
         // Stutter : la tranche [a, a+len) répétée ; avant (premier mot, finit à « anchor »)
@@ -372,6 +400,7 @@ namespace t2f::dsp
         {
             int reps = st.stRepeats;
             if (before) while (reps > 1 && (double) len * reps > preMax * sr) --reps;
+            addMark (3, before ? anchor - (long long) reps * len : anchor, before ? anchor : anchor + (long long) reps * len);
             const float pk = peakOf (a, len);
             const float base = st.stLevel * st.amount * 2.0f;
             const int fade = std::max (8, (int) (sr * 0.003));
@@ -433,6 +462,7 @@ namespace t2f::dsp
                     if (i > total - fo) g *= (float) (total - i) / (float) fo;
                     addWet (s0 - total + i, tmpL[(size_t) i] * g, tmpR[(size_t) i] * g);
                 }
+                addMark (1, s0 - total, s0);
             }
             if (startJob.st) renderStutter (s0, startJob.stLen, s0, true);
             if (startJob.bv && ! bvJob.active)
@@ -493,6 +523,7 @@ namespace t2f::dsp
                 if (kk < cut) g *= mode == 4 ? (float) kk / (float) cut : 0.4f + 0.6f * (float) kk / (float) cut;
                 addWet (bvJob.start - 1 - kk, tmpL[(size_t) kk] * g, tmpR[(size_t) kk] * g);
             }
+            addMark (0, bvJob.start - total, bvJob.start);
             bvJob.active = false;
         }
 
@@ -555,5 +586,11 @@ namespace t2f::dsp
         BvJob bvJob;
         StartJob startJob;
         EndJob endJob;
+        mutable juce::SpinLock logLock;
+        std::array<Marker, 24> marks {};
+        std::array<float, envBins> envHist {};
+        int markW = 0, envCnt = 0;
+        float envPk = 0.0f;
+        long long outNow = 0;
     };
 }
