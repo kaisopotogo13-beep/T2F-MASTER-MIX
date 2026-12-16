@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>T2F Master Mix</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="license.txt"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <domains enable_localSystem="true"/>
+    <choices-outline>
+        <line choice="vst3"/>
+        <line choice="au"/>
+        <line choice="app"/>
+    </choices-outline>
+    <choice id="vst3" title="Plugin VST3" description="Pour FL Studio, Ableton Live, Reaper, Studio One…">
+        <pkg-ref id="com.t2faudio.mastermix.vst3"/>
+    </choice>
+    <choice id="au" title="Plugin Audio Unit" description="Pour Logic Pro et GarageBand">
+        <pkg-ref id="com.t2faudio.mastermix.au"/>
+    </choice>
+    <choice id="app" title="Application T2F Master Mix" description="Version autonome, sans logiciel de musique">
+        <pkg-ref id="com.t2faudio.mastermix.app"/>
+    </choice>
+    <pkg-ref id="com.t2faudio.mastermix.vst3">vst3.pkg</pkg-ref>
+    <pkg-ref id="com.t2faudio.mastermix.au">au.pkg</pkg-ref>
+    <pkg-ref id="com.t2faudio.mastermix.app">app.pkg</pkg-ref>
+</installer-gui-script>

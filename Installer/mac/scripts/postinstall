@@ -1,0 +1,9 @@
+#!/bin/bash
+# T2F Master Mix : autorise le plugin (non signé par Apple) et rafraîchit la liste des plugins Audio Units
+for p in "/Library/Audio/Plug-Ins/VST3/T2F Master Mix.vst3" \
+         "/Library/Audio/Plug-Ins/Components/T2F Master Mix.component" \
+         "/Applications/T2F Master Mix.app"; do
+  [ -e "$p" ] && xattr -dr com.apple.quarantine "$p" 2>/dev/null
+done
+killall -9 AudioComponentRegistrar 2>/dev/null
+exit 0

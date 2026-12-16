@@ -9,8 +9,19 @@ WINDOWS
    et lance une recherche de nouveaux plugins.
 3. "T2F Master Mix.exe" est la version autonome (sans logiciel de musique).
 
-MAC
----
+MAC (Intel et Apple M1/M2/M3/M4)
+---------------------------------
+Méthode simple : l'installeur "T2F-Master-Mix-Installer-Mac.pkg"
+1. Double-clique sur le fichier .pkg.
+2. Si le Mac affiche « impossible de vérifier le développeur » :
+   ouvre Réglages Système > Confidentialité et sécurité, descends en bas
+   et clique sur « Ouvrir quand même », puis relance le .pkg.
+3. Continuer > Accepter > Installer (mot de passe du Mac demandé).
+   Le VST3, l'Audio Unit et l'application sont installés et autorisés
+   automatiquement.
+4. Redémarre ton logiciel de musique.
+
+Méthode manuelle (fichier .zip) :
 1. Copie "T2F Master Mix.vst3" dans :
    Macintosh HD > Bibliothèque > Audio > Plug-Ins > VST3
    Copie "T2F Master Mix.component" (pour Logic / GarageBand) dans :

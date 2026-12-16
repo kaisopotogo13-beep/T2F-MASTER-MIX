@@ -83,11 +83,17 @@ jobs:
           # signature locale (gratuite) pour que macOS accepte de charger le plugin
           for b in package/*.vst3 package/*.component package/*.app; do codesign --force --deep -s - "$b"; done
           ditto -c -k --sequesterRsrc package T2F-Master-Mix-Mac.zip
+          # installeur Mac (.pkg) : double-clic, Continuer, Installer
+          VERSION=$(grep -o 'project(T2FMasterMix VERSION [0-9.]*' CMakeLists.txt | awk '{print $3}')
+          bash Installer/mac/build-pkg.sh "$VERSION" T2F-Master-Mix-Installer-Mac.pkg
+          pkgutil --payload-files T2F-Master-Mix-Installer-Mac.pkg | head -20 || true
 
       - uses: actions/upload-artifact@v4
         with:
           name: T2F-Master-Mix-Mac
-          path: T2F-Master-Mix-*.zip
+          path: |
+            T2F-Master-Mix-*.zip
+            T2F-Master-Mix-Installer-Mac.pkg
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -105,4 +111,4 @@ jobs:
               --title "T2F Master Mix - dernière version" \
               --notes "Télécharge le fichier de ton ordinateur (Windows ou Mac), puis suis INSTALLATION.txt à l'intérieur." || true
           sleep 5
-          gh release upload latest T2F-Master-Mix-Mac.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload latest T2F-Master-Mix-Mac.zip T2F-Master-Mix-Installer-Mac.pkg --repo "$GITHUB_REPOSITORY" --clobber
