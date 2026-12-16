@@ -215,7 +215,62 @@ int promoMain (const char* voicePath, const char* outDir)
     { Section s; s.kind = 2; s.dur = 7.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
       s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
 
-    if (std::getenv ("T2F_PROMO_AI") != nullptr)
+    if (std::getenv ("T2F_PROMO_MODES") != nullptr)
+    {
+        S.clear();
+        { Section s; s.kind = 1; s.dur = 4.0; s.abSplit = false; s.title = "AI FX";
+          s.subtitle = juce::String::fromUTF8 ("Tous les modes, sur ta voix et ta prod");
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; s.preset = 0; S.push_back (s); }
+        // famille, mode, description, réglages, effet activé
+        struct M { const char* fam; const char* mode; const char* sub; std::function<void (T2FMasterMixProcessor&)> cfg; const char* flag; };
+        auto bv = [] (int m) { return [m] (T2FMasterMixProcessor& p) { setP (p, pid::bvMode, (float) m); setP (p, pid::bvLength, 2); setP (p, pid::bvLevel, 75); }; };
+        auto rv = [] (int m) { return [m] (T2FMasterMixProcessor& p) { setP (p, pid::rvMode, (float) m); setP (p, pid::rvReverb, 40); setP (p, pid::rvLevel, 65); }; };
+        auto ecS = [] (int st) { return [st] (T2FMasterMixProcessor& p) { setP (p, pid::ecMode, 0); setP (p, pid::ecStyle, (float) st); setP (p, pid::ecDiv, 7); setP (p, pid::ecFeedback, 45); setP (p, pid::ecLevel, 85); }; };
+        auto ecM = [] (int m) { return [m] (T2FMasterMixProcessor& p) { setP (p, pid::ecMode, (float) m); setP (p, pid::ecStyle, 0); setP (p, pid::ecDiv, 8); setP (p, pid::ecFeedback, 40); setP (p, pid::ecLevel, m == 2 ? 45.0f : 80.0f); }; };
+        auto stF = [] (int fx, int tgt) { return [fx, tgt] (T2FMasterMixProcessor& p) { setP (p, pid::stTarget, (float) tgt); setP (p, pid::stFx, (float) fx); setP (p, pid::stDiv, 4); setP (p, pid::stRepeats, 4); setP (p, pid::stDecay, 70); setP (p, pid::stLevel, 60); }; };
+        std::vector<M> modes = {
+            { "BACKVERB", "Classique",            "La réverb inversée monte jusqu'au premier mot", bv (0), pid::bvOn },
+            { "BACKVERB", "Doux (montée lente)",  "Montée plus progressive et plus discrète",      bv (1), pid::bvOn },
+            { "BACKVERB", "Shimmer (+1 octave)",  "La montée scintille une octave au-dessus",      bv (2), pid::bvOn },
+            { "BACKVERB", "Sombre",               "Montée filtrée, plus grave et plus dark",       bv (3), pid::bvOn },
+            { "BACKVERB", "Gaté (coupé net)",     "Montée pleine puis coupure nette sur le mot",   bv (4), pid::bvOn },
+            { "REVERSE", "Écho inversé (après)",  "Le dernier mot rejoué à l'envers après la phrase", rv (0), pid::rvOn },
+            { "REVERSE", "Remplacer le dernier mot", "Le dernier mot est remplacé par sa version inversée", rv (1), pid::rvOn },
+            { "REVERSE", "Montée avant la phrase", "Le premier mot à l'envers monte avant la phrase", rv (2), pid::rvOn },
+            { "ÉCHO", "Style Numérique (propre)", "1/8 pointée, ping-pong, feedback 45 %",          ecS (0), pid::ecOn },
+            { "ÉCHO", "Style Tape (chaud)",       "Répétitions chaudes et légèrement ondulées",     ecS (1), pid::ecOn },
+            { "ÉCHO", "Style Radio (filtré)",     "Répétitions filtrées comme une vieille radio",   ecS (2), pid::ecOn },
+            { "ÉCHO", "Style Lo-fi (sale)",       "Répétitions granuleuses et dégradées",           ecS (3), pid::ecOn },
+            { "ÉCHO", "Mode Fin de phrase",       "Toute la fin de phrase part en écho (1/8)",      ecM (1), pid::ecOn },
+            { "ÉCHO", "Mode Continu",             "Écho permanent qui baisse quand tu rappes",      ecM (2), pid::ecOn },
+            { "STUTTER", "FX Classique",          "Le dernier mot haché en 1/16, 4 fois",           stF (0, 0), pid::stOn },
+            { "STUTTER", "FX Pitch qui monte",    "Chaque répétition monte d'un demi-ton",          stF (1, 0), pid::stOn },
+            { "STUTTER", "FX Pitch qui descend",  "Chaque répétition descend d'un demi-ton",        stF (2, 0), pid::stOn },
+            { "STUTTER", "FX Filtre qui s'ouvre", "Les répétitions s'éclaircissent",                stF (3, 0), pid::stOn },
+            { "STUTTER", "FX Filtre qui se ferme", "Les répétitions s'assombrissent",               stF (4, 0), pid::stOn },
+            { "STUTTER", "FX Tape stop",          "Les répétitions ralentissent comme une cassette", stF (5, 0), pid::stOn },
+            { "STUTTER", "FX Reverse alterné",    "Une répétition sur deux à l'envers",             stF (6, 0), pid::stOn },
+            { "STUTTER", "Cible Premier mot",     "« c-c-c-c'est » : le hachage arrive avant la phrase", stF (0, 1), pid::stOn },
+        };
+        for (auto& m : modes)
+        {
+            Section s; s.kind = 6; s.dur = 9.76; s.showAi = true; s.preset = 0; s.abSplit = false;
+            s.title = juce::String::fromUTF8 (m.fam); s.tag = juce::String::fromUTF8 (m.mode); s.subtitle = juce::String::fromUTF8 (m.sub);
+            auto cfg = m.cfg; const juce::String flag (m.flag);
+            s.automate = [cfg, flag] (T2FMasterMixProcessor& p, double, double)
+            {
+                setP (p, pid::bypass, 0.0f);
+                setP (p, pid::aiOn, 1.0f); setP (p, pid::aiRate, 1.0f); setP (p, pid::aiAmount, 55.0f);
+                for (auto id : { pid::bvOn, pid::rvOn, pid::ecOn, pid::stOn }) setP (p, id, 0.0f);
+                cfg (p);
+                setP (p, flag.toRawUTF8(), 1.0f);
+            };
+            S.push_back (s);
+        }
+        { Section s; s.kind = 2; s.dur = 5.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+    }
+    else if (std::getenv ("T2F_PROMO_AI") != nullptr)
     {
         S.clear();
         { Section s; s.kind = 1; s.dur = 4.0; s.abSplit = false; s.title = "AI FX";
@@ -315,6 +370,7 @@ int promoMain (const char* voicePath, const char* outDir)
         static juce::StringArray fixedStarts = juce::StringArray::fromTokens (std::getenv ("T2F_STARTS") ? std::getenv ("T2F_STARTS") : "", ",", "");
         static int fixedIdx = 0;
         if ((sec.triple || sec.showAi) && fixedIdx < fixedStarts.size()) cursor = fixedStarts[fixedIdx++].getDoubleValue();
+        else if (sec.showAi && fixedStarts.size() > 0) cursor = fixedStarts[fixedStarts.size() - 1].getDoubleValue();
         else
         while (loudAt (cursor) < 0.02f && cursor < vlen / SR - sec.dur - 1) cursor += 0.25;
         const double start = cursor; cursor += sec.triple ? sec.dur / 3.0 : sec.repeat ? sec.dur * 0.5 : sec.dur;
@@ -471,6 +527,15 @@ int promoMain (const char* voicePath, const char* outDir)
                     pill ({ 570, 1380, 360, 80 }, juce::String::fromUTF8 ("APRÈS"), ! before, col::cyan);
                 }
                 // barre de progression de la scène
+                const float pr = (float) (t / sec.dur);
+                g.setColour (juce::Colours::white.withAlpha (0.1f)); g.fillRoundedRectangle (150, 1480, 780, 6, 3);
+                juce::Path bar; bar.startNewSubPath (150, 1483); bar.lineTo (150 + 780 * pr, 1483);
+                neonStroke (g, bar, blueToPink (150, 0, 930, 0), 4.0f, 0.9f);
+            }
+            else if (sec.kind == 6)
+            {
+                g.setFont (font (sec.tag.length() > 24 ? 46.0f : 54.0f, W::bold));
+                neonText (g, sec.tag, { 0, 1380, (float) VW, 76 }, juce::Justification::centred, col::orange);
                 const float pr = (float) (t / sec.dur);
                 g.setColour (juce::Colours::white.withAlpha (0.1f)); g.fillRoundedRectangle (150, 1480, 780, 6, 3);
                 juce::Path bar; bar.startNewSubPath (150, 1483); bar.lineTo (150 + 780 * pr, 1483);
