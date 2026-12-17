@@ -244,12 +244,12 @@ namespace t2f::dsp
 
         void setParams (float reverb01, float size01, float delay01, float width01)
         {
-            // courbe douce : 20 % ≈ réverb bien présente (-13 dB sous la voix), 100 % ≈ -6 dB
-            revSm.setTargetValue (6.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, reverb01)));
-            dlySm.setTargetValue (5.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, delay01)));
+            // courbe douce : 20 % ≈ réverb discrète (~ -23 dB sous la voix), 100 % ≈ -16 dB
+            revSm.setTargetValue (1.8f * std::sqrt (juce::jlimit (0.0f, 1.0f, reverb01)));
+            dlySm.setTargetValue (4.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, delay01)));
             widthSm.setTargetValue (0.2f + 1.4f * width01);
             size = size01;
-            const float t60 = 0.6f + 2.2f * size01;   // plaque studio : enveloppe la voix sans la brouiller
+            const float t60 = 0.45f + 1.8f * size01;   // plaque studio : enveloppe la voix sans la brouiller
             const float scale = 0.65f + 0.9f * size01;
             static constexpr float ms[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.3f, 67.9f, 73.7f };
             for (int k = 0; k < 8; ++k)
