@@ -246,7 +246,8 @@ namespace t2f::dsp
         {
             // courbe douce : 20 % ≈ réverb discrète (~ -23 dB sous la voix), 100 % ≈ -16 dB
             revSm.setTargetValue (1.8f * std::sqrt (juce::jlimit (0.0f, 1.0f, reverb01)));
-            dlySm.setTargetValue (4.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, delay01)));
+            // écho léger : en moyenne ~ -24 dB sous la voix à 12 %, ~ -14 dB à 100 % (jamais au niveau de la voix)
+            dlySm.setTargetValue (0.7f * std::sqrt (juce::jlimit (0.0f, 1.0f, delay01)));
             widthSm.setTargetValue (0.2f + 1.4f * width01);
             size = size01;
             const float t60 = 0.45f + 1.8f * size01;   // plaque studio : enveloppe la voix sans la brouiller
