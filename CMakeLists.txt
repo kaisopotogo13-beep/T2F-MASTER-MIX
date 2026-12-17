@@ -66,7 +66,7 @@ juce_add_binary_data(T2FAssets SOURCES
 
 # --- Plugin ------------------------------------------------------------------
 juce_add_plugin(T2FMasterMix
-    COMPANY_NAME "T2F Audio"
+    COMPANY_NAME "T2F Master Mix"
     BUNDLE_ID com.t2faudio.mastermix
     PLUGIN_MANUFACTURER_CODE T2Fa
     PLUGIN_CODE T2Mm

@@ -7,7 +7,7 @@
 AppId={{6F2C1B7A-3D4E-4F1A-9B8C-2F1A5E7D9C01}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=T2F Audio
+AppPublisher=T2F Master Mix
 DefaultDirName={autopf}\T2F Audio\T2F Master Mix
 DefaultGroupName=T2F Master Mix
 DisableProgramGroupPage=yes
