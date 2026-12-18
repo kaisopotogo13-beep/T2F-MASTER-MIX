@@ -41,7 +41,8 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pBvTrig, pid::bvTrig); bind (pRvTrig, pid::rvTrig); bind (pEcTrig, pid::ecTrig); bind (pStTrig, pid::stTrig);
     bind (pRadioOn, pid::radioOn); bind (pRadioTrig, pid::radioTrig);
     bind (pBypClean, pid::bypClean); bind (pBypPitch, pid::bypPitch); bind (pBypDyn, pid::bypDyn); bind (pBypSpace, pid::bypSpace);
-    bind (pBypFinal, pid::bypFinal); bind (pCompMix, pid::compMix); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
+    bind (pBypFinal, pid::bypFinal); bind (pCompMix, pid::compMix);
+    bind (pTuneKey, pid::tuneKey); bind (pTuneType, pid::tuneType); bind (pRetune, pid::tuneRetune); bind (pHuman, pid::tuneHumanize); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
     bind (pRadioDrive, pid::radioDrive); bind (pRadioNoise, pid::radioNoise);
 
     loadPreset (0);
@@ -140,6 +141,8 @@ void T2FMasterMixProcessor::readParameters()
                                pResL.get() * 0.01f, pResM.get() * 0.01f, pResH.get() * 0.01f);
     deesser.setParams (pDeess.get() * 0.01f, pDeessF.get());
     clarity.setParams (pClarity.get() * 0.01f, prof, pHarm.get() > 0.5f, denoiser.reduction);
+    pitch.setScale ((int) pTuneKey.get(), t2f::tuneTypeMask ((int) pTuneType.get()));
+    pitch.setStyle (pRetune.get() > 100.5f ? -1.0f : pRetune.get(), pHuman.get() * 0.01f);
     pitch.setParams (pTune.get() * 0.01f, (int) pScale.get(), pFormant.get(), prof.f0Min, prof.f0Max);
     saturation.setParams ((int) pSatMode.get(), pSatDrive.get() * 0.01f);
     doubler.setParams ((int) std::round (pVoices.get()), pSpread.get() * 0.01f, pDetune.get());

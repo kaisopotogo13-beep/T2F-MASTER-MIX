@@ -70,6 +70,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     // Vocal FX
     F (pid::tuneAmount,  "Auto-Pitch Speed", pct, 50.0f, fmtPct);
     C (pid::tuneScale,   "Auto-Pitch Scale", scaleNames(), 0);
+    C (pid::tuneKey,     juce::String::fromUTF8 ("Auto-Pitch Tonalité"), keyNames(), 0);
+    C (pid::tuneType,    "Auto-Pitch Gamme", tuneTypes(), 1);
+    F (pid::tuneRetune,  "Auto-Pitch Retune Speed", juce::NormalisableRange<float> (0.0f, 101.0f, 1.0f), 101.0f,
+       [] (float v, int) { return v > 100.5f ? juce::String ("AUTO") : juce::String (juce::roundToInt (v)) + " ms"; });
+    F (pid::tuneHumanize,"Auto-Pitch Humanize", pct, 0.0f, fmtPct);
     F (pid::formant,     "Formant Shift", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f, fmtSemi);
     C (pid::satMode,     "Saturation Mode", satModes, 0);
     F (pid::satDrive,    "Saturation Drive", pct, 15.0f, fmtPct);

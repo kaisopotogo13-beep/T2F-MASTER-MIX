@@ -28,6 +28,10 @@ namespace pid
     // Vocal FX
     inline constexpr auto tuneAmount    = "tuneAmount";
     inline constexpr auto tuneScale     = "tuneScale";
+    inline constexpr auto tuneKey       = "tuneKey";
+    inline constexpr auto tuneType      = "tuneType";
+    inline constexpr auto tuneRetune    = "tuneRetune";
+    inline constexpr auto tuneHumanize  = "tuneHumanize";
     inline constexpr auto formant       = "formant";
     inline constexpr auto satMode       = "satMode";
     inline constexpr auto satDrive      = "satDrive";
@@ -148,7 +152,25 @@ namespace t2f
         const char* notes[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
         for (auto* n : notes) s.add (juce::String (n) + " MAJ");
         for (auto* n : notes) s.add (juce::String (n) + " MIN");
+        s.add ("KEY + SCALE");   // 26 : tonalité + gamme libres (v2.0)
         return s;
+    }
+    inline juce::StringArray keyNames()   { return { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" }; }
+    inline juce::StringArray tuneTypes()  { return { "Majeure", "Mineure", "Mineure harmonique", "Penta majeure", "Penta mineure", "Blues", "Dorien", "Phrygien", "Chromatique" }; }
+    inline juce::StringArray tuneTypesShort() { return { "MAJ", "MIN", "HARM", "PENTA", "PENTA m", "BLUES", "DOR", "PHRY", "CHROM" }; }
+    inline int tuneTypeMask (int type)
+    {
+        static const int masks[9] = {
+            (1<<0)|(1<<2)|(1<<4)|(1<<5)|(1<<7)|(1<<9)|(1<<11),    // majeure
+            (1<<0)|(1<<2)|(1<<3)|(1<<5)|(1<<7)|(1<<8)|(1<<10),    // mineure
+            (1<<0)|(1<<2)|(1<<3)|(1<<5)|(1<<7)|(1<<8)|(1<<11),    // mineure harmonique
+            (1<<0)|(1<<2)|(1<<4)|(1<<7)|(1<<9),                   // penta majeure
+            (1<<0)|(1<<3)|(1<<5)|(1<<7)|(1<<10),                  // penta mineure
+            (1<<0)|(1<<3)|(1<<5)|(1<<6)|(1<<7)|(1<<10),           // blues
+            (1<<0)|(1<<2)|(1<<3)|(1<<5)|(1<<7)|(1<<9)|(1<<10),    // dorien
+            (1<<0)|(1<<1)|(1<<3)|(1<<5)|(1<<7)|(1<<8)|(1<<10),    // phrygien
+            0xfff };
+        return masks[juce::jlimit (0, 8, type)];
     }
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

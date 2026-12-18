@@ -57,6 +57,11 @@ namespace t2f::dsp
 
         // amount 0..1 (vitesse/force de correction), scaleIndex 0 = OFF, 1 = chromatique,
         // 2..13 majeures (C..B), 14..25 mineures ; formant en demi-tons
+        // v2.0 : tonalité + gamme libres (masque de 12 notes), vitesse de correction et humanize
+        // retuneMs < 0 : automatique (suit l'intensité, comme avant) ; humanize 0..1 garde le vibrato naturel
+        void setScale (int root, int mask12) noexcept { scRoot = ((root % 12) + 12) % 12; scMask = mask12 & 0xfff; }
+        void setStyle (float retuneMs, float humanize01) noexcept { retune = retuneMs; human = juce::jlimit (0.0f, 1.0f, humanize01); }
+
         void setParams (float amount01, int scaleIndex, float formantSemis, float f0Min, float f0Max)
         {
             amount = amount01; scale = scaleIndex; lowF = f0Min; highF = f0Max;
@@ -66,7 +71,8 @@ namespace t2f::dsp
             activeSm.setTargetValue (tuneOn || formOn ? 1.0f : 0.0f);
             tuning = tuneOn; formantOn = formOn;
             // temps de correction : 300 ms (doux) à 1 ms (effet « robot »)
-            const float ms = 1.0f + 300.0f * (1.0f - amount) * (1.0f - amount);
+            const float ms = retune < 0.0f ? 1.0f + 300.0f * (1.0f - amount) * (1.0f - amount)
+                                           : std::max (0.3f, retune);   // 0 ms = effet « robot » / rap
             ratioCoef = timeCoef (sr, ms);
             voiceMixCoef = timeCoef (sr, 6.0f);
         }
@@ -210,6 +216,13 @@ namespace t2f::dsp
                 }
                 lastF = f; unvoicedRun = 0;
                 const float midi = 69.0f + 12.0f * std::log2 (f / 440.0f);
+                // hauteur « lente » (sans le vibrato) pour HUMANIZE
+                {
+                    const double dt = lastWhen > 0 ? (double) (when - lastWhen) / sr : 0.0;
+                    const float k = mLp < 0.0f ? 0.0f : (float) std::exp (-dt / 0.12);
+                    mLp = mLp < 0.0f ? midi : midi + k * (mLp - midi);
+                    lastWhen = when;
+                }
                 // médiane sur 3 mesures
                 hist[2] = hist[1]; hist[1] = hist[0]; hist[0] = midi;
                 if (histN < 3) ++histN;
@@ -219,14 +232,19 @@ namespace t2f::dsp
                 r.voiced = true; r.period = (float) (sr / detectedHz);
                 if (tuning)
                 {
-                    float target = quantize (m);
+                    const float mRef = m + human * (mLp - m);           // note de référence (vibrato ignoré)
+                    float target = quantize (mRef);
                     // hystérésis : on garde la note actuelle tant qu'on n'est pas nettement plus près d'une autre
                     if (curNote > 0.0f && target != curNote && std::abs (m - curNote) < std::abs (m - target) + 0.12f) target = curNote;
                     curNote = target;
                     noteName = ((int) std::round (target) % 12 + 12) % 12;
                     correctionCents = (target - m) * 100.0f;
+                    // correction appliquée à la hauteur de référence : le vibrato (midi - mLp) reste intact avec HUMANIZE
+                    const float base = midi + human * (mLp - midi);
+                    float corr = target - base;
+                    if (retune >= 0.0f) corr *= amount;   // vitesse réglée à part : l'intensité dose la correction
                     // correction limitée à ±3 demi-tons (au-delà c'est une erreur de mesure)
-                    r.ratio = std::pow (2.0f, juce::jlimit (-3.0f, 3.0f, target - midi) / 12.0f);
+                    r.ratio = std::pow (2.0f, juce::jlimit (-3.0f, 3.0f, corr) / 12.0f);
                 }
                 else { r.ratio = 1.0f; noteName = -1; correctionCents = 0.0f; }
             }
@@ -238,7 +256,7 @@ namespace t2f::dsp
                 {
                     r.voiced = false; r.ratio = 1.0f; r.period = (float) (sr * 0.006);
                     detectedHz = 0.0f; noteName = -1; correctionCents = 0.0f;
-                    lastF = 0.0f; histN = 0; curNote = -1.0f;
+                    lastF = 0.0f; histN = 0; curNote = -1.0f; mLp = -1.0f;
                 }
             }
             lastRec = r;
@@ -248,6 +266,19 @@ namespace t2f::dsp
 
         float quantize (float midi) const noexcept
         {
+            if (scale == 26)
+            {
+                float best = std::round (midi), bestD = 1.0e9f;
+                const int base = (int) std::floor (midi) - 12;
+                for (int k = base; k <= base + 24; ++k)
+                {
+                    const int pc = ((k - scRoot) % 12 + 12) % 12;
+                    if (! ((scMask >> pc) & 1)) continue;
+                    const float d = std::abs ((float) k - midi);
+                    if (d < bestD) { bestD = d; best = (float) k; }
+                }
+                return best;
+            }
             if (scale <= 1) return std::round (midi);
             static constexpr int major[7] = { 0, 2, 4, 5, 7, 9, 11 };
             static constexpr int minor[7] = { 0, 2, 3, 5, 7, 8, 10 };
@@ -327,6 +358,9 @@ namespace t2f::dsp
         long long t = 0, detW = 0, curRead = 0;
         int decim = 4, decCount = 0, detNew = 0, W = 384, maxLag = 185, minLag = 12;
         int tMax = 740, latency = 2300, ringSize = 16384, mask = 16383, scale = 0;
+        int scRoot = 0, scMask = 0xfff;
+        float retune = -1.0f, human = 0.0f, mLp = -1.0f;
+        long long lastWhen = 0;
         float amount = 0, step = 1.0f, ratio = 1.0f, ratioTarget = 1.0f, ratioCoef = 0.99f, lowF = 70, highF = 1000, lvl = 0;
         bool voiced = false, tuning = false, formantOn = false;
         float voiceMix = 0.0f, voiceMixCoef = 0.995f;
