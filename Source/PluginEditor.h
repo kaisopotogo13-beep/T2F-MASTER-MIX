@@ -19,6 +19,7 @@ public:
     void refreshDisplays() { timerCallback(); }   // utilisé par les tests
     void openLicensePanel() { licensePanel.open(); }
     void openAiPanel() { aiPanel.setVisible (true); aiPanel.toFront (false); }
+    void setAiPage (int p) { aiPanel.setPage (p); }
 
 private:
     void timerCallback() override;
@@ -81,6 +82,24 @@ private:
         juce::OwnedArray<t2f::ui::NeonCheck> checks;
         std::vector<juce::Rectangle<int>> checkRects;
         t2f::ui::HeaderButton closeBtn { juce::String::fromUTF8 ("FERMER") };
+        // page 0 : AI FX (4 colonnes) ; page 1 : RADIO
+        int page = 0;
+        void setPage (int p);
+        void paintRadioPage (juce::Graphics& g);
+        t2f::ui::HeaderButton tabAi { "AI FX" }, tabRadio { "RADIO" };
+        // boutons DÉCLENCHER (paramètres automatisables)
+        struct ParamPill : public t2f::ui::HeaderButton
+        {
+            ParamPill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& cap) : HeaderButton (cap)
+            { setClickingTogglesState (true); att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, id, *this); }
+            std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> att;
+        };
+        juce::OwnedArray<ParamPill> trig;
+        // page RADIO
+        std::unique_ptr<t2f::ui::NeonCheck> radioCheck;
+        std::unique_ptr<t2f::ui::ChoicePicker> radioPicker;
+        juce::OwnedArray<t2f::ui::ImageKnob> radioKnobs;
+        juce::StringArray radioKnobIds, radioKnobLabels;
     };
 
     struct KnobSpec { juce::String id; float x, y, s; juce::String label; int kind; float ly; float fs; bool bipolar; };

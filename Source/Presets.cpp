@@ -255,7 +255,7 @@ void T2FMasterMixProcessor::loadPreset (int index)
             const auto id = r->getParameterID();
             if (id == pid::bypass || id == pid::liveMonitor || id == pid::oversampling || id == pid::autoGain) continue;
             // le module AI FX garde ses réglages quand on change de preset
-            if (id.startsWith ("aiFx") || id.startsWith ("backverb") || id.startsWith ("reverse") || id.startsWith ("echo") || id.startsWith ("stutter")) continue;
+            if (id.startsWith ("aiFx") || id.startsWith ("backverb") || id.startsWith ("reverse") || id.startsWith ("echo") || id.startsWith ("stutter") || id.startsWith ("radio")) continue;
             r->beginChangeGesture();
             r->setValueNotifyingHost (r->getDefaultValue());
             r->endChangeGesture();

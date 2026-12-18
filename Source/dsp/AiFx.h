@@ -68,6 +68,7 @@ namespace t2f::dsp
             t = 0; hopCount = 0; e2 = 0;
             inPhrase = false; silence = 1000000; activeHops = 0;
             speechRef = -50.0f; floorDb = -80.0f; prevDb.fill (-100.0f);
+            armHist.fill (0); ecGate = 0.0f;
             phraseIdx = 0; lastFx = -(1LL << 40); stCount = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
             { const juce::SpinLock::ScopedLockType sl (logLock); marks.fill ({}); envHist.fill (0.0f); markW = 0; outNow = 0; inNow = 0; }
             duck.env = 0; wow = 0; crushHold[0] = crushHold[1] = 0; crushCount = 0;
@@ -85,6 +86,8 @@ namespace t2f::dsp
             d.now = outNow; d.ahead = inNow; d.sr = sr; d.env = envHist; d.marks = marks;
         }
         void setTempo (double bpm) { if (bpm > 30.0 && bpm < 300.0) tempo = bpm; }
+        // déclencheurs manuels (automation) : bit 0 backverb, 1 reverse, 2 écho, 3 stutter — à l'heure de l'ENTRÉE
+        void setTriggers (int bits) noexcept { armNow = bits & 15; }
         void setSettings (const Settings& s)
         {
             st = s;
@@ -106,6 +109,9 @@ namespace t2f::dsp
             const float ecGain = st.ecOn ? std::min (fxCeil, fxCeil * st.ecLevel * st.amount * 2.0f) : 0.0f;
             const float fb = juce::jlimit (0.0f, 0.95f, st.ecFb);
             const float tc = timeCoef (sr, 60.0f);
+            gateA = timeCoef (sr, 6.0f);
+            lvlA = timeCoef (sr, 20.0f);
+            lvlTarget = { fxGain (st.bvLevel), fxGain (st.rvLevel), 0.0f, fxGain (st.stLevel) };
             const int crushN = std::max (1, (int) (sr / 11025.0));
 
             for (int i = 0; i < n; ++i)
@@ -127,11 +133,22 @@ namespace t2f::dsp
                 {
                     const float g = dryG[r];
                     dl = inR[0][r] * g; dr = inR[1][r] * g;
-                    const float sg = st.ecMode == 2 ? 1.0f : sendG[r];
+                    float sg = sendG[r];
+                    if (st.ecMode == 2)
+                    {
+                        // écho continu : partout en automatique, seulement dans les zones « déclencher » en manuel
+                        const float want = ! manual() ? 1.0f : ((armAt (o) & 4) != 0 ? 1.0f : 0.0f);
+                        ecGate = want + gateA * (ecGate - want);
+                        sg = ecGate;
+                    }
                     sl = inR[0][r] * sg; sR = inR[1][r] * sg;
-                    dl += wet[0][r]; dr += wet[1][r];
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        lvlSm[(size_t) k] = lvlTarget[(size_t) k] + lvlA * (lvlSm[(size_t) k] - lvlTarget[(size_t) k]);
+                        dl += wet[(size_t) (2 * k)][r] * lvlSm[(size_t) k]; dr += wet[(size_t) (2 * k + 1)][r] * lvlSm[(size_t) k];
+                    }
                 }
-                wet[0][r] = wet[1][r] = 0.0f; dryG[r] = 1.0f; sendG[r] = 0.0f;
+                for (auto& w8 : wet) w8[r] = 0.0f; dryG[r] = 1.0f; sendG[r] = 0.0f;
                 // historique de niveau, à l'heure de l'ENTRÉE : on voit aussi la voix qui arrive
                 envPk = std::max (envPk, std::abs (0.5f * (xl + xr)));
                 if (++envCnt >= envStep)
@@ -189,12 +206,29 @@ namespace t2f::dsp
 
         bool rateAllows (int idx) const noexcept
         {
-            switch (st.rate) { case 2: return idx % 2 == 0; case 3: return idx % 4 == 0; default: return true; }
+            switch (st.rate) { case 2: return idx % 2 == 0; case 3: return idx % 4 == 0; case 4: return false; default: return true; }
+        }
+        bool manual() const noexcept { return st.rate == 4; }
+
+        // historique des déclencheurs (un pas toutes les 5 ms, ~5 s)
+        static constexpr int armSize = 1024;
+        int armAt (long long time) const noexcept
+        {
+            const long long b = time / hop, nowB = t / hop;
+            if (b > nowB || nowB - b >= armSize - 1 || b < 0) return 0;
+            return armHist[(size_t) (b & (armSize - 1))];
+        }
+        int armRange (long long a, long long b) const noexcept
+        {
+            int bits = 0;
+            for (long long x = std::max (0LL, a); x <= b; x += hop) bits |= armAt (x);
+            return bits | armAt (b);
         }
 
         // Détection des phrases (toutes les 5 ms)
         void analyse() noexcept
         {
+            armHist[(size_t) ((t / hop) & (armSize - 1))] = armNow;
             const float db = powToDb (e2, -100.0f);
             speechRef = db > speechRef ? db : speechRef - 0.004f;
             speechRef = std::max (speechRef, -60.0f);
@@ -240,7 +274,11 @@ namespace t2f::dsp
         {
             ++phraseIdx;
             if (endJob.active) decideEnd ((double) (start - endJob.end) / sr);
-            if (! st.on || ! rateAllows (phraseIdx)) return;
+            if (! st.on) return;
+            // déclencheurs posés sur le début de cette phrase (tolérance : 0,3 s avant)
+            const int arm = armRange (start - (long long) (0.3 * sr), start + hop);
+            const bool autoOk = rateAllows (phraseIdx);
+            if (! autoOk && (arm & (1 | 2 | 8)) == 0) return;
             startJob = {};
             startJob.start = start; startJob.gap = gapBefore;
             const double b = beatSec();
@@ -260,8 +298,12 @@ namespace t2f::dsp
             startJob.st = st.stOn && st.stTarget != 0 && reps >= 1 && gapBefore >= 0.12
                           && ! (st.rate == 0 && gapBefore < sl * reps * 0.6);
             // pas d'effets collés les uns aux autres : l'IA laisse respirer (2 mesures en Auto)
-            if (! spaced (start)) startJob.bv = startJob.rv = startJob.st = false;
+            if (! autoOk || ! spaced (start)) startJob.bv = startJob.rv = startJob.st = false;
             if (st.rate == 0 && startJob.bv && startJob.st) startJob.st = false;
+            // effets déclenchés à la main : toujours posés (même si la case de l'effet est décochée)
+            if ((arm & 1) && gapBefore >= 0.05) startJob.bv = true;
+            if ((arm & 2) && st.rvMode == 2 && gapBefore >= 0.05) startJob.rv = true;
+            if ((arm & 8) && st.stTarget != 0 && reps >= 1 && gapBefore >= 0.05) startJob.st = true;
             startJob.active = startJob.bv || startJob.rv || startJob.st;
             if (startJob.active) lastFx = start;
             startJob.readyAt = start + std::max ({ (long long) (0.16 * sr), (long long) startJob.rvLen, (long long) startJob.stLen }) + 64;
@@ -271,7 +313,7 @@ namespace t2f::dsp
         {
             if (endJob.active) decideEnd ((double) (start - endJob.end) / sr);
             endJob = {};
-            if (! st.on || (! st.rvOn && ! st.ecOn && ! st.stOn)) return;
+            if (! st.on) return;
             const long long minW = (long long) (sr * 0.12), maxW = (long long) (sr * 0.7);
             long long ws = std::max (onset, end - maxW);
             if (end - ws < minW) ws = std::max (start, end - minW);
@@ -281,10 +323,13 @@ namespace t2f::dsp
         void decideEnd (double gapAfter) noexcept
         {
             endJob.active = false;
-            if (! st.on || ! rateAllows (endJob.idx)) return;
+            if (! st.on) return;
             const long long outPos = t - L;
             if (endJob.ws <= outPos + 64) return;   // trop tard pour cette phrase
-            bool doRev = st.rvOn && st.rvMode != 2, doEcho = st.ecOn && st.ecMode != 2, doSt = st.stOn && st.stTarget != 1;
+            const int arm = armRange (endJob.ws, endJob.end);
+            const bool fRev = (arm & 2) && st.rvMode != 2, fEcho = (arm & 4) && st.ecMode != 2, fSt = (arm & 8) && st.stTarget != 1;
+            const bool autoOk = rateAllows (endJob.idx);
+            bool doRev = autoOk && st.rvOn && st.rvMode != 2, doEcho = autoOk && st.ecOn && st.ecMode != 2, doSt = autoOk && st.stOn && st.stTarget != 1;
             if (st.rate == 0)
             {
                 // l'IA dose : rien si la phrase suivante arrive tout de suite, et on varie les effets
@@ -299,8 +344,9 @@ namespace t2f::dsp
                     doSt = doSt && ! doEcho && ! (canRev && doRev);
                 }
             }
-            if (! spaced (endJob.end)) return;
+            if (! spaced (endJob.end)) doRev = doEcho = doSt = false;
             if (st.rate == 0 && doSt && (doEcho || (doRev && st.rvMode == 0)) && (++stCount % 3) != 0) doSt = false;   // le stutter reste rare
+            doRev = doRev || fRev; doEcho = doEcho || fEcho; doSt = doSt || fSt;
             if (doEcho || doRev || doSt) lastFx = endJob.end;
             if (doEcho) addMark (2, endJob.ws, endJob.end + (long long) (2.0 * ecTime));
             if (doEcho) scheduleSend (st.ecMode == 1 ? std::max (endJob.pStart, endJob.end - (long long) (sr * 1.2)) : endJob.ws, endJob.end);
@@ -339,7 +385,7 @@ namespace t2f::dsp
         void addWet (long long p, float l, float r) noexcept
         {
             if (p <= t - L) return;
-            wet[0][(size_t) (p & mask)] += l; wet[1][(size_t) (p & mask)] += r;
+            wet[(size_t) (2 * wetType)][(size_t) (p & mask)] += l; wet[(size_t) (2 * wetType + 1)][(size_t) (p & mask)] += r;
         }
 
         float peakOf (long long a, int len) const noexcept
@@ -388,7 +434,7 @@ namespace t2f::dsp
             const int len = (int) std::max<long long> (16, b - a);
             const float pk = peakOf (a, len);
             const int total = renderReversed (a, len, st.rvVerb);
-            const float gain = pk / tmpPeak (total) * fxGain (st.rvLevel);
+            const float gain = pk / tmpPeak (total);  wetType = 1;
             long long dest;
             if (st.rvMode == 1)
             {
@@ -421,7 +467,7 @@ namespace t2f::dsp
             if (before) while (reps > 1 && (double) len * reps > preMax * sr) --reps;
             addMark (3, before ? anchor - (long long) reps * len : anchor, before ? anchor : anchor + (long long) reps * len);
             const float pk = peakOf (a, len);
-            const float base = fxGain (st.stLevel);
+            const float base = 1.0f;  wetType = 3;
             const int fade = std::max (8, (int) (sr * 0.003));
             float lp[2] { 0, 0 };
             for (int k = 0; k < reps; ++k)
@@ -473,7 +519,7 @@ namespace t2f::dsp
                 const int len = startJob.rvLen;
                 const float pk = peakOf (s0, len);
                 const int total = renderReversed (s0, len, st.rvVerb);
-                const float gain = pk / tmpPeak (total) * fxGain (st.rvLevel);
+                const float gain = pk / tmpPeak (total);  wetType = 1;
                 const int fo = (int) (sr * 0.006);
                 for (int i = 0; i < total; ++i)
                 {
@@ -554,7 +600,7 @@ namespace t2f::dsp
             const int len = total - kp;
             const float opk = std::max (1.0e-6f, best * 0.5f);
             // 3) niveau : la crête de la montée arrive légèrement sous la voix
-            float gain = bvJob.pk / opk * fxGain (st.bvLevel) * 0.45f;
+            float gain = bvJob.pk / opk * 0.45f;  wetType = 0;
             if (mode == 1) gain *= 0.85f;
             // 4) forme de la montée : silence -> montée qui accélère -> coupure nette sur le mot (effet de surprise)
             const int cut = std::max (8, (int) (sr * (mode == 4 ? 0.0015 : 0.003)));
@@ -615,6 +661,10 @@ namespace t2f::dsp
             }
         };
 
+        std::array<int, armSize> armHist {};
+        int armNow = 0;
+        float ecGate = 0.0f, gateA = 0.99f, lvlA = 0.99f;
+        std::array<float, 4> lvlTarget {};
         struct BvJob { bool active = false; long long start = 0; int len = 0, grab = 0, done = 0; float pk = 0; };
         struct StartJob { bool active = false, bv = false, rv = false, st = false; long long start = 0, readyAt = 0; double gap = 0; int bvLen = 0, rvLen = 0, stLen = 0, stReps = 0; };
         struct EndJob { bool active = false; long long ws = 0, end = 0, pStart = 0; int idx = 0; };
@@ -624,7 +674,10 @@ namespace t2f::dsp
         int L = 0, hop = 240, hopCount = 0, histPos = 0, activeHops = 0, phraseIdx = 0, autoAlt = 0, crushCount = 0;
         long long lastFx = -(1LL << 40); int stCount = 0;
         long long t = 0, mask = 0, phraseStart = 0, lastOnset = 0, lastActive = 0, silence = 1000000, silenceBefore = 0;
-        std::array<std::vector<float>, 2> inR, wet;
+        std::array<std::vector<float>, 2> inR;
+        std::array<std::vector<float>, 8> wet;   // 4 effets x 2 canaux : le volume s'applique à la lecture (réglage instantané)
+        std::array<float, 4> lvlSm {};
+        int wetType = 0;
         std::vector<float> dryG, sendG, tmpL, tmpR;
         std::array<DelayLine, 2> ec;
         std::array<Biquad, 2> ecLp, ecHp, ecBp;

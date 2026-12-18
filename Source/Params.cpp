@@ -137,6 +137,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     F (pid::stDecay,     "Stutter Feedback", pct, 65.0f, fmtPct);
     C (pid::stFx,        "Stutter FX", stFxs(), 0);
     F (pid::stLevel,     "Stutter Niveau", pct, 60.0f, fmtPct);
+    B (pid::bvTrig,      juce::String::fromUTF8 ("Backverb Déclencher"), false);
+    B (pid::rvTrig,      juce::String::fromUTF8 ("Reverse Déclencher"), false);
+    B (pid::ecTrig,      juce::String::fromUTF8 ("Écho Déclencher"), false);
+    B (pid::stTrig,      juce::String::fromUTF8 ("Stutter Déclencher"), false);
+
+    // ---- RADIO
+    B (pid::radioOn,     "Radio", false);
+    C (pid::radioType,   "Radio Type", radioTypes(), 0);
+    F (pid::radioMix,    "Radio Dosage", pct, 100.0f, fmtPct);
+    F (pid::radioDrive,  "Radio Saturation", pct, 50.0f, fmtPct);
+    F (pid::radioNoise,  "Radio Bruit", pct, 30.0f, fmtPct);
 
     return layout;
 }

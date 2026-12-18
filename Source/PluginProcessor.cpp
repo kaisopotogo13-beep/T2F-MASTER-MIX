@@ -38,6 +38,9 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pEcPing, pid::ecPingPong); bind (pEcLow, pid::ecLowCut); bind (pEcHigh, pid::ecHighCut); bind (pEcDuck, pid::ecDuck);
     bind (pStOn, pid::stOn); bind (pStTarget, pid::stTarget); bind (pStDiv, pid::stDiv); bind (pStRep, pid::stRepeats);
     bind (pStFb, pid::stDecay); bind (pStFx, pid::stFx); bind (pStLevel, pid::stLevel);
+    bind (pBvTrig, pid::bvTrig); bind (pRvTrig, pid::rvTrig); bind (pEcTrig, pid::ecTrig); bind (pStTrig, pid::stTrig);
+    bind (pRadioOn, pid::radioOn); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
+    bind (pRadioDrive, pid::radioDrive); bind (pRadioNoise, pid::radioNoise);
 
     loadPreset (0);
     undo.clearUndoHistory();
@@ -87,6 +90,7 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     air.prepare (sr);
     space.prepare (sr, maxBlock);
     aifx.prepare (sr, maxBlock);
+    radio.prepare (sr);
     limiter.prepare (sr);
     inLoud.prepare (sr); preLoud.prepare (sr); outLoud.prepare (sr);
     inAnalyzer.prepare (sr); outAnalyzer.prepare (sr);
@@ -138,6 +142,7 @@ void T2FMasterMixProcessor::readParameters()
     air.setParams (pAir.get() * 0.01f);
     space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
+    radio.setParams (pRadioOn.get() > 0.5f, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
     {
         t2f::dsp::AiFx::Settings a;
         a.on = pAiOn.get() > 0.5f; a.amount = pAiAmt.get() * 0.01f; a.rate = (int) pAiRate.get();
@@ -151,6 +156,7 @@ void T2FMasterMixProcessor::readParameters()
         a.stOn = pStOn.get() > 0.5f; a.stTarget = (int) pStTarget.get(); a.stDiv = (int) pStDiv.get();
         a.stRepeats = juce::roundToInt (pStRep.get()); a.stFb = pStFb.get() * 0.01f; a.stFx = (int) pStFx.get(); a.stLevel = pStLevel.get() * 0.01f;
         aifx.setSettings (a);
+        aifx.setTriggers ((pBvTrig.get() > 0.5f ? 1 : 0) | (pRvTrig.get() > 0.5f ? 2 : 0) | (pEcTrig.get() > 0.5f ? 4 : 0) | (pStTrig.get() > 0.5f ? 8 : 0));
     }
     // essai terminé sans licence : le son passe sans traitement
     bypassSm.setTargetValue ((pBypass.get() > 0.5f || ! t2f::License::get().canProcess()) ? 1.0f : 0.0f);
@@ -269,6 +275,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         for (int i = 0; i < n; ++i) sd[i] = nch > 1 ? 0.5f * (data[0][i] + data[1][i]) : data[0][i];
     }
     space.process (data, nch, n);
+    radio.process (data, nch, n);
 
     // ---- AUTO-GAIN : même loudness qu'en entrée (avant le limiteur)
     preLoud.process (L, R, n);

@@ -461,7 +461,7 @@ void T2FMasterMixEditor::showSettingsMenu()
     const int cur = (int) proc.apvts.getRawParameterValue (pid::oversampling)->load();
     for (int i = 0; i < 4; ++i) os.addItem (10 + i, t2f::osChoices[i] + (i == 2 ? juce::String::fromUTF8 ("  (recommandé)") : juce::String()), true, cur == i);
     for (int pct : { 50, 65, 80, 100 }) size.addItem (100 + pct, juce::String (pct) + " %", true, std::abs (uiScale * 100 - pct) < 1);
-    m.addSectionHeader ("T2F MASTER MIX v1.6");
+    m.addSectionHeader ("T2F MASTER MIX v1.7");
     m.addSubMenu (juce::String::fromUTF8 ("Qualité (sur-échantillonnage)"), os);
     m.addSubMenu ("Taille de l'interface", size);
     m.addSeparator();
@@ -704,7 +704,41 @@ T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
     const char* titles[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER" };
     const char* ids[] = { pid::bvOn, pid::rvOn, pid::ecOn, pid::stOn };
     for (int c = 0; c < 4; ++c)
-        chk (ids[c], juce::String::fromUTF8 (titles[c]), { colXs[c] + 22, Yi (555.0f) - 18, 300, 36 }, NeonCheck::Style::check, colAccent[c], 26.0f, true);
+        chk (ids[c], juce::String::fromUTF8 (titles[c]), { colXs[c] + 22, Yi (555.0f) - 18, 250, 36 }, NeonCheck::Style::check, colAccent[c], 26.0f, true);
+    const char* trigIds[] = { pid::bvTrig, pid::rvTrig, pid::ecTrig, pid::stTrig };
+    for (int c = 0; c < 4; ++c)
+    {
+        auto* b = trig.add (new ParamPill (s, trigIds[c], juce::String::fromUTF8 ("DÉCLENCHER")));
+        b->accent = colAccent[c];
+        b->setTooltip (juce::String::fromUTF8 ("Allume ce bouton (ou dessine son automation) là où tu veux l'effet : "
+                                               "il tombe sur la phrase qui commence ou finit dans la zone allumée, même si la case de l'effet est décochée."));
+        addAndMakeVisible (b);
+    }
+
+    // ---- page RADIO
+    radioCheck = std::make_unique<NeonCheck> (s, pid::radioOn, "RADIO", NeonCheck::Style::check);
+    radioCheck->accent = col::pink; radioCheck->textSize = 26.0f; radioCheck->titleStyle = true;
+    radioCheck->setTooltip (juce::String::fromUTF8 ("Allume la radio ici, ou dessine l'automation de ce bouton pour ne l'avoir que sur certains passages."));
+    addChildComponent (*radioCheck);
+    radioPicker = std::make_unique<ChoicePicker> (s, pid::radioType, col::pink);
+    addChildComponent (*radioPicker);
+    radioKnobIds = { pid::radioMix, pid::radioDrive, pid::radioNoise };
+    radioKnobLabels = { "DOSAGE", "SATURATION", "BRUIT" };
+    for (auto& id : radioKnobIds)
+    {
+        auto* kn = radioKnobs.add (new ImageKnob (s, id, knobImage (kSmall), ImageKnob::Ring::neon));
+        kn->setAccent (col::pink);
+        kn->onGestureStart = [this] { ed.proc.undo.beginNewTransaction(); };
+        addChildComponent (kn);
+    }
+    for (auto* tb : { &tabAi, &tabRadio })
+    {
+        tb->accent = tb == &tabAi ? col::cyan : col::pink;
+        addAndMakeVisible (tb);
+    }
+    tabAi.onClick = [this] { setPage (0); };
+    tabRadio.onClick = [this] { setPage (1); };
+    setPage (0);
     chk (pid::ecSync, "SYNC TEMPO", { colXs[2] + 23, Yi (785.0f) - 14, 200, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
     chk (pid::ecPingPong, "PING-PONG", { colXs[2] + 234, Yi (785.0f) - 14, 200, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
     chk (pid::ecDuck, "DUCKING", { colXs[2] + 23, Yi (814.0f) - 14, 200, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
@@ -727,6 +761,28 @@ void T2FMasterMixEditor::AiFxPanel::resized()
     }
     for (int i = 0; i < pickers.size(); ++i) pickers[i]->setBounds (pickerSpec[(size_t) i].second);
     for (int i = 0; i < checks.size(); ++i) checks[i]->setBounds (checkRects[(size_t) i]);
+    for (int c = 0; c < trig.size(); ++c) trig[c]->setBounds (colXs[c] + 290, Yi (555.0f) - 18, 140, 36);
+    tabAi.setBounds (1620, Yi (166.0f) + 4, 120, 40);
+    tabRadio.setBounds (1756, Yi (166.0f) + 4, 120, 40);
+    radioCheck->setBounds (colXs[0] + 22, Yi (555.0f) - 18, 300, 36);
+    radioPicker->setBounds (colXs[0] + 159, Yi (626.0f) - 20, 268, 40);
+    const float rx[3] = { 90, 224, 358 };
+    for (int i = 0; i < radioKnobs.size(); ++i) radioKnobs[i]->setBounds (colXs[0] + juce::roundToInt (rx[i]) - 55, Yi (880.0f) - 55, 110, 110);
+}
+
+void T2FMasterMixEditor::AiFxPanel::setPage (int p)
+{
+    page = p;
+    const bool ai = page == 0;
+    for (auto* k : knobs) if (k != knobs.getLast()) k->setVisible (ai);    // le potard INTENSITÉ reste
+    for (auto* pk : pickers) if (pk != pickers.getLast()) pk->setVisible (ai);   // la FRÉQUENCE reste
+    for (int i = 0; i < checks.size(); ++i) checks[i]->setVisible (ai || i == 0);  // ACTIVER AI FX reste
+    for (auto* b : trig) b->setVisible (ai);
+    radioCheck->setVisible (! ai); radioPicker->setVisible (! ai);
+    for (auto* k : radioKnobs) k->setVisible (! ai);
+    tabAi.lit = ai; tabRadio.lit = ! ai;
+    tabAi.repaint(); tabRadio.repaint();
+    repaint();
 }
 
 void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
@@ -842,6 +898,8 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
     g.drawText (juce::String::fromUTF8 ("Pour le mixage : ajoute 2 s de latence (compensée par ton logiciel). Coupé en LIVE MONITOR."),
                 juce::Rectangle<float> (47, Y (456), 1100, 22), juce::Justification::centredLeft);
 
+    if (page == 1) paintRadioPage (g);
+    else {
     // ---- les 4 colonnes
     static const char* subs[] = { "réverb inversée qui monte avant la phrase", "le mot rejoué à l'envers",
                                   "écho au tempo sur la fin de phrase", "voix hachée « c-c-c-c'est »" };
@@ -873,6 +931,7 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         g.drawText (ed.proc.apvts.getParameter (k.id)->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 15, 160, 22), juce::Justification::centred);
     }
 
+    }
     // ---- barre d'état
     {
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (0, Y (1128), (float) baseW, 1.0f));
@@ -888,5 +947,54 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         add ("LIVE MONITOR", p.apvts.getRawParameterValue (pid::liveMonitor)->load() > 0.5f ? col::cyan : col::dim);
         as.setJustification (juce::Justification::centredRight);
         as.draw (g, juce::Rectangle<float> (900, Y (1141) - 12, 998, 24));
+    }
+}
+
+void T2FMasterMixEditor::AiFxPanel::paintRadioPage (juce::Graphics& g)
+{
+    // colonne RADIO (même dessin que les colonnes AI FX)
+    const auto a = col::pink;
+    const juce::Rectangle<float> cb ((float) colXs[0], Y (519), (float) colW, Y (1114) - Y (519));
+    juce::ColourGradient fill (a.withAlpha (0.20f).overlaidWith (juce::Colour (0x00000000)), 0, cb.getY(), a.withAlpha (0.07f), 0, cb.getBottom(), false);
+    g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (cb, 18.0f);
+    g.setGradientFill (fill); g.fillRoundedRectangle (cb, 18.0f);
+    neonBox (g, cb, 18.0f, a, 0.85f);
+    g.setFont (font (17.0f, W::medium)); g.setColour (col::label);
+    g.drawText (juce::String::fromUTF8 ("ta voix passée dans un poste : radio, téléphone…"), juce::Rectangle<float> (cb.getX() + 22, Y (581) - 11, colW - 40, 22), juce::Justification::centredLeft);
+    g.setFont (font (20.0f, W::medium)); g.setColour (col::label);
+    g.drawText ("TYPE", juce::Rectangle<float> (cb.getX() + 22, Y (626.0f) - 16, 130, 32), juce::Justification::centredLeft);
+    for (int i = 0; i < radioKnobs.size(); ++i)
+    {
+        const auto b = radioKnobs[i]->getBounds().toFloat();
+        g.setFont (font (19.0f, W::semibold)); g.setColour (col::text);
+        g.drawText (radioKnobLabels[i], juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() - 6, 160, 22), juce::Justification::centred);
+        g.setColour (a);
+        g.drawText (ed.proc.apvts.getParameter (radioKnobIds[i])->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 15, 160, 22), juce::Justification::centred);
+    }
+
+    // mode d'emploi (colonnes 2 à 4)
+    const juce::Rectangle<float> hb ((float) colXs[1], Y (519), (float) (colXs[3] + colW - colXs[1]), Y (1114) - Y (519));
+    g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (hb, 18.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (hb, 18.0f, 1.2f);
+    g.setFont (font (30.0f, W::bold)); g.setColour (col::text);
+    g.drawText (juce::String::fromUTF8 ("EFFETS À LA MAIN"), juce::Rectangle<float> (hb.getX() + 40, Y (560) - 20, 800, 40), juce::Justification::centredLeft);
+    const juce::String lines[] = {
+        juce::String::fromUTF8 ("1.  Dans ton logiciel, ouvre l'automation de T2F Master Mix."),
+        juce::String::fromUTF8 ("2.  RADIO : dessine « Radio » sur ON là où tu veux la voix radio (ex. l'intro), OFF ailleurs."),
+        juce::String::fromUTF8 ("3.  AI FX : dessine « Backverb / Reverse / Écho / Stutter Déclencher » sur ON autour du mot voulu."),
+        juce::String::fromUTF8 ("     •  backverb, reverse « montée » et stutter « premier mot » : sur la phrase qui COMMENCE dans la zone"),
+        juce::String::fromUTF8 ("     •  écho, reverse et stutter « dernier mot » : sur la phrase qui FINIT dans la zone"),
+        juce::String::fromUTF8 ("     •  écho en mode « Continu » : écho sur toute la zone allumée"),
+        juce::String::fromUTF8 ("4.  FRÉQUENCE « Manuel (déclencheurs) » : seulement tes effets. Les autres choix : l'IA + tes effets."),
+        juce::String::fromUTF8 ("Les volumes et l'intensité réagissent tout de suite. Les autres réglages d'un effet déjà préparé"),
+        juce::String::fromUTF8 ("(longueur, mode…) s'appliquent aux effets suivants : l'IA les prépare 2 s à l'avance."),
+    };
+    float y = Y (620);
+    for (int i = 0; i < 9; ++i)
+    {
+        g.setFont (font (i >= 7 ? 19.0f : 22.0f, i >= 7 ? W::medium : W::semibold));
+        g.setColour (i >= 7 ? col::label : (i >= 3 && i <= 5 ? col::label : col::text));
+        g.drawText (lines[i], juce::Rectangle<float> (hb.getX() + 40, y, hb.getWidth() - 80, 30), juce::Justification::centredLeft);
+        y += (i == 6 ? 70.0f : 50.0f);
     }
 }

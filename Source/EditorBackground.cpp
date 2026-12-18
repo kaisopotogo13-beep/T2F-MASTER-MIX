@@ -105,7 +105,7 @@ void T2FMasterMixEditor::Background::paint (juce::Graphics& g)
     {
         const R badge (500, 84, 88, 26);
         neonBox (g, badge, 6.0f, col::cyan, 0.9f);
-        g.setFont (font (15, W::bold)); neonText (g, "V1.6 PRO", badge, juce::Justification::centred, col::cyan, 0.8f);
+        g.setFont (font (15, W::bold)); neonText (g, "V1.7 PRO", badge, juce::Justification::centred, col::cyan, 0.8f);
     }
     text (g, "PRESET:", { 682, 74, 100, 26 }, 19, W::semibold, juce::Colour (0xffc3c9d6));
 

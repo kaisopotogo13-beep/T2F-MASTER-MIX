@@ -11,6 +11,7 @@
 #include "dsp/PitchTune.h"
 #include "dsp/Analysis.h"
 #include "dsp/AiFx.h"
+#include "dsp/Radio.h"
 
 // Tampon circulaire sans verrou : audio -> interface (spectre)
 struct ScopeFifo
@@ -118,7 +119,8 @@ private:
       pAiOn, pAiAmt, pAiRate, pBvOn, pBvMode, pBvLen, pBvDecay, pBvTone, pBvLevel,
       pRvOn, pRvMode, pRvLen, pRvPos, pRvVerb, pRvLevel,
       pEcOn, pEcMode, pEcStyle, pEcSync, pEcDiv, pEcMs, pEcFb, pEcLevel, pEcPing, pEcLow, pEcHigh, pEcDuck,
-      pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel;
+      pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel,
+      pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioType, pRadioMix, pRadioDrive, pRadioNoise;
 
     double sr = 48000.0;
     int maxBlock = 512, totalLatency = 0;
@@ -136,6 +138,7 @@ private:
     t2f::dsp::AirShine air;
     t2f::dsp::VocalSpace space;
     t2f::dsp::AiFx aifx;
+    t2f::dsp::RadioFx radio;
     t2f::dsp::TruePeakLimiter limiter;
     t2f::dsp::LoudnessMeter inLoud, preLoud, outLoud;
     t2f::dsp::VoiceAnalyzer inAnalyzer, outAnalyzer;

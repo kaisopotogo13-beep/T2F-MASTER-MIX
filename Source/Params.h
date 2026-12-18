@@ -94,6 +94,18 @@ namespace pid
     inline constexpr auto stDecay       = "stutterFeedback";
     inline constexpr auto stFx          = "stutterFx";
     inline constexpr auto stLevel       = "stutterLevel";
+    // déclenchement manuel (automation) : l'effet tombe sur la phrase qui commence / finit dans la zone ON
+    inline constexpr auto bvTrig        = "backverbTrigger";
+    inline constexpr auto rvTrig        = "reverseTrigger";
+    inline constexpr auto ecTrig        = "echoTrigger";
+    inline constexpr auto stTrig        = "stutterTrigger";
+
+    // RADIO (effet sur la voix)
+    inline constexpr auto radioOn       = "radioOn";
+    inline constexpr auto radioType     = "radioType";
+    inline constexpr auto radioMix      = "radioMix";
+    inline constexpr auto radioDrive    = "radioDrive";
+    inline constexpr auto radioNoise    = "radioNoise";
 }
 
 namespace t2f
@@ -103,7 +115,8 @@ namespace t2f
     inline const juce::StringArray osChoices     { "1X", "2X", "4X", "8X" };
 
     // AI FX
-    inline juce::StringArray aiRates()     { return { "Auto (IA)", juce::String::fromUTF8 ("Toutes les phrases"), "1 phrase sur 2", "1 phrase sur 4" }; }
+    inline juce::StringArray aiRates()     { return { "Auto (IA)", juce::String::fromUTF8 ("Toutes les phrases"), "1 phrase sur 2", "1 phrase sur 4", juce::String::fromUTF8 ("Manuel (déclencheurs)") }; }
+    inline juce::StringArray radioTypes()  { return { "Radio", juce::String::fromUTF8 ("Téléphone"), juce::String::fromUTF8 ("Mégaphone"), "Talkie-walkie" }; }
     inline juce::StringArray bvModes()     { return { "Classique", juce::String::fromUTF8 ("Doux (montée lente)"), "Shimmer (+1 octave)", "Sombre", juce::String::fromUTF8 ("Gaté (coupé net)") }; }
     inline juce::StringArray rvModes()     { return { juce::String::fromUTF8 ("Écho inversé (après)"), "Remplacer le dernier mot", juce::String::fromUTF8 ("Montée avant la phrase") }; }
     inline juce::StringArray rvLengths()   { return { "Mot entier", "1/16", "1/8", "1/4", "1/2" }; }
