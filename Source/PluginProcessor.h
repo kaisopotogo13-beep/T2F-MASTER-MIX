@@ -12,6 +12,7 @@
 #include "dsp/Analysis.h"
 #include "dsp/AiFx.h"
 #include "dsp/Radio.h"
+#include "FxTrack.h"
 
 // Tampon circulaire sans verrou : audio -> interface (spectre)
 struct ScopeFifo
@@ -105,6 +106,7 @@ public:
     int getTotalLatency() const { return totalLatency; }
     void getAiDisplay (t2f::dsp::AiFx::Display& d) const { aifx.getDisplay (d); }
     int getOversampling() const { return osActive; }
+    t2f::FxTrack fxTrack;   // PISTE FX (effets posés à la main sur les mesures)
 
 private:
     void readParameters();
@@ -123,6 +125,8 @@ private:
       pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pRadioType, pRadioMix, pRadioDrive, pRadioNoise;
 
     double sr = 48000.0;
+    double chunkPpqOffset = 0.0;   // décalage de position quand l'hôte envoie un très grand bloc
+    int trackBits = 0;
     int maxBlock = 512, totalLatency = 0;
 
     t2f::dsp::DeClickPlosive declick;

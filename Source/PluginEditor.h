@@ -2,6 +2,7 @@
 
 #include <juce_opengl/juce_opengl.h>
 #include "PluginProcessor.h"
+#include "ui/FxTrackView.h"
 #include "ui/Displays.h"
 #include "License.h"
 
@@ -83,7 +84,10 @@ private:
         std::vector<juce::Rectangle<int>> checkRects;
         t2f::ui::HeaderButton closeBtn { juce::String::fromUTF8 ("FERMER") };
         // page 0 : AI FX (4 colonnes) ; page 1 : RADIO
-        int page = 0;
+        int page = 0;   // 0 : PISTE FX, 1 : DÉTECTION IA (affichage du haut)
+        std::unique_ptr<t2f::ui::FxTrackView> trackView;
+        t2f::ui::HeaderButton tabTrack { "PISTE FX" }, tabDetect { juce::String::fromUTF8 ("DÉTECTION IA") },
+                              followBtn { "SUIVRE" }, zoomOut { juce::String::fromUTF8 ("−") }, zoomIn { "+" }, clearBtn { "EFFACER TOUT" };
         void setPage (int p);
         // boutons DÉCLENCHER (paramètres automatisables)
         struct ParamPill : public t2f::ui::HeaderButton

@@ -13,6 +13,17 @@ int snapshotMain (const char* path, float scale)
     // un peu de signal pour animer les affichages
     juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m;
     juce::Random r (1);
+    if (std::getenv ("T2F_SNAP_TRACK"))
+        if (auto* tp = dynamic_cast<T2FMasterMixProcessor*> (p.get()))
+        {
+            tp->fxTrack.setBlocks ({ { 4, 0, 16 }, { 0, 15, 16 }, { 2, 23, 24 }, { 3, 31, 32 }, { 1, 39, 40 }, { 2, 47, 48 }, { 4, 48, 56 } });
+            for (int q = 0; q < 4 * 44; ++q)
+            {
+                const double qq = q * 0.25; const bool voc = std::fmod (qq, 4.0) < 3.4;
+                tp->fxTrack.recordLevel (qq, voc ? 0.25f + 0.25f * (float) std::abs (std::sin (qq * 3.1)) : 0.01f);
+            }
+            tp->fxTrack.playPpq = 42.0;
+        }
     std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
     ed->setSize ((int) (1928 * scale), (int) (1172 * scale));
     for (int k = 0; k < 400; ++k)

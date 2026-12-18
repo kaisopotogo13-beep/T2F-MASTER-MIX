@@ -97,7 +97,7 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 
     liveActive = pLive.get() > 0.5f;
     osActive = (int) pOs.get();
-    aiActive = pAiOn.get() > 0.5f;
+    aiActive = pAiOn.get() > 0.5f || fxTrack.hasAiBlocks();
     saturation.setOversampling (osActive);
     fadeState = 0;
 
@@ -142,10 +142,11 @@ void T2FMasterMixProcessor::readParameters()
     air.setParams (pAir.get() * 0.01f);
     space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
-    radio.setParams (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
+    radio.setParams (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f || (trackBits & 16) != 0, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
     {
         t2f::dsp::AiFx::Settings a;
         a.on = pAiOn.get() > 0.5f; a.amount = pAiAmt.get() * 0.01f; a.rate = (int) pAiRate.get();
+        if (! a.on && fxTrack.hasAiBlocks()) { a.on = true; a.rate = 4; }   // AI FX coupé : seulement les blocs de la PISTE FX
         a.bvOn = pBvOn.get() > 0.5f; a.bvMode = (int) pBvMode.get(); a.bvLen = (int) pBvLen.get();
         a.bvDecay = pBvDecay.get() * 0.01f; a.bvTone = pBvTone.get() * 0.01f; a.bvLevel = pBvLevel.get() * 0.01f;
         a.rvOn = pRvOn.get() > 0.5f; a.rvMode = (int) pRvMode.get(); a.rvLen = (int) pRvLen.get(); a.rvPos = (int) pRvPos.get();
@@ -156,7 +157,8 @@ void T2FMasterMixProcessor::readParameters()
         a.stOn = pStOn.get() > 0.5f; a.stTarget = (int) pStTarget.get(); a.stDiv = (int) pStDiv.get();
         a.stRepeats = juce::roundToInt (pStRep.get()); a.stFb = pStFb.get() * 0.01f; a.stFx = (int) pStFx.get(); a.stLevel = pStLevel.get() * 0.01f;
         aifx.setSettings (a);
-        aifx.setTriggers ((pBvTrig.get() > 0.5f ? 1 : 0) | (pRvTrig.get() > 0.5f ? 2 : 0) | (pEcTrig.get() > 0.5f ? 4 : 0) | (pStTrig.get() > 0.5f ? 8 : 0));
+        aifx.setTriggers ((pBvTrig.get() > 0.5f ? 1 : 0) | (pRvTrig.get() > 0.5f ? 2 : 0) | (pEcTrig.get() > 0.5f ? 4 : 0) | (pStTrig.get() > 0.5f ? 8 : 0)
+                          | (trackBits & 15));
     }
     // essai terminé sans licence : le son passe sans traitement
     bypassSm.setTargetValue ((pBypass.get() > 0.5f || ! t2f::License::get().canProcess()) ? 1.0f : 0.0f);
@@ -175,21 +177,38 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     if (n > maxBlock)
     {
         // l'hôte envoie un bloc plus grand que prévu : traitement par morceaux
+        double qnPerSample = 0.0;
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+                if (auto bpm = pos->getBpm()) qnPerSample = *bpm / 60.0 / sr;
         for (int off = 0; off < n; off += maxBlock)
         {
             const int len = std::min (maxBlock, n - off);
+            chunkPpqOffset = off * qnPerSample;
             juce::AudioBuffer<float> sub (buffer.getArrayOfWritePointers(), nch, off, len);
             juce::MidiBuffer m;
             processBlock (sub, m);
         }
+        chunkPpqOffset = 0.0;
         return;
     }
 
     const auto cpuStart = juce::Time::getHighResolutionTicks();
-    readParameters();
+    // ---- position de lecture du logiciel : la PISTE FX déclenche ses effets ici
+    trackBits = 0;
+    bool hostPlaying = false; double ppqNow = 0.0;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
-            if (auto bpm = pos->getBpm()) { space.setTempo (*bpm); aifx.setTempo (*bpm); }
+        {
+            if (auto bpm = pos->getBpm()) { space.setTempo (*bpm); aifx.setTempo (*bpm); fxTrack.bpm = *bpm; }
+            if (auto ts = pos->getTimeSignature()) { fxTrack.sigNum = ts->numerator; fxTrack.sigDen = ts->denominator; }
+            hostPlaying = pos->getIsPlaying();
+            if (auto ppq = pos->getPpqPosition()) ppqNow = *ppq + chunkPpqOffset;
+            else if (auto sec = pos->getTimeInSeconds()) ppqNow = *sec * fxTrack.bpm.load() / 60.0 + chunkPpqOffset;
+            fxTrack.playing = hostPlaying;
+            if (hostPlaying) { fxTrack.playPpq = ppqNow; trackBits = fxTrack.bitsAt (ppqNow); }
+        }
+    readParameters();
 
     float* L = buffer.getWritePointer (0);
     float* R = nch > 1 ? buffer.getWritePointer (1) : nullptr;
@@ -199,7 +218,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     float fadeFrom = 1.0f, fadeTo = 1.0f;
     const bool wantLive = pLive.get() > 0.5f;
     const int wantOs = (int) pOs.get();
-    const bool wantAi = pAiOn.get() > 0.5f;
+    const bool wantAi = pAiOn.get() > 0.5f || fxTrack.hasAiBlocks();
     if (fadeState == 1)
     {
         const bool liveChanged = wantLive != liveActive;
@@ -234,6 +253,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         }
         for (int c = 0; c < 2; ++c) meters.inPeak[c].store (std::max (meters.inPeak[c].load(), pk[nch > 1 ? c : 0]));
         inLoud.process (L, R, n);
+        if (hostPlaying) fxTrack.recordLevel (ppqNow, std::max (pk[0], pk[1]));
         inScope.push (L, R, n);
         meters.inLufs.store (inLoud.shortTerm);
         inAnalyzer.process (L, R, n, pitch.detectedHz);
@@ -356,6 +376,7 @@ void T2FMasterMixProcessor::getStateInformation (juce::MemoryBlock& dest)
     juce::ValueTree ab ("ABSlots");
     for (auto& s : abSlots) ab.appendChild (s.createCopy(), nullptr);
     state.appendChild (ab, nullptr);
+    state.appendChild (fxTrack.toTree(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -367,6 +388,9 @@ void T2FMasterMixProcessor::setStateInformation (const void* data, int size)
         if (! state.hasType (apvts.state.getType())) return;
         currentPreset = (int) state.getProperty ("preset", 0);
         currentAB = juce::jlimit (0, 1, (int) state.getProperty ("ab", 0));
+        auto ft = state.getChildWithName ("FxTrack");
+        fxTrack.fromTree (ft);
+        if (ft.isValid()) state.removeChild (ft, nullptr);
         auto ab = state.getChildWithName ("ABSlots");
         if (ab.isValid())
         {

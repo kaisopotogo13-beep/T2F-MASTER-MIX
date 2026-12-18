@@ -731,6 +731,27 @@ T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
         kn->onGestureStart = [this] { ed.proc.undo.beginNewTransaction(); };
         addAndMakeVisible (kn);
     }
+
+    // ---- PISTE FX (effets posés à la main sur les mesures) / détection IA
+    trackView = std::make_unique<FxTrackView> (ed.proc.fxTrack);
+    addAndMakeVisible (*trackView);
+    tabTrack.accent = col::pink; tabDetect.accent = col::cyan;
+    for (auto* b : { &tabTrack, &tabDetect, &followBtn, &zoomOut, &zoomIn, &clearBtn }) addAndMakeVisible (b);
+    tabTrack.onClick = [this] { setPage (0); };
+    tabDetect.onClick = [this] { setPage (1); };
+    followBtn.accent = col::cyan;
+    followBtn.onClick = [this] { trackView->follow = ! trackView->follow; followBtn.lit = trackView->follow; followBtn.repaint(); };
+    zoomOut.onClick = [this] { trackView->zoom (1.4); };
+    zoomIn.onClick = [this] { trackView->zoom (1.0 / 1.4); };
+    clearBtn.onClick = [this]
+    {
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, juce::String::fromUTF8 ("PISTE FX"),
+            juce::String::fromUTF8 ("Effacer tous les blocs d'effets de la piste ?"), "Effacer", "Annuler", this,
+            juce::ModalCallbackFunction::create ([this] (int r) { if (r == 1) trackView->clearAll(); }));
+    };
+    tabTrack.setTooltip (juce::String::fromUTF8 ("Pose tes effets sur les mesures du morceau : le plugin les déclenche pendant la lecture"));
+    followBtn.setTooltip (juce::String::fromUTF8 ("La piste suit la tête de lecture"));
+    setPage (0);
     chk (pid::ecSync, "SYNC TEMPO", { colXs[2] + 23, Yi (785.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
     chk (pid::ecPingPong, "PING-PONG", { colXs[2] + 190, Yi (785.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
     chk (pid::ecDuck, "DUCKING", { colXs[2] + 23, Yi (814.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
@@ -752,13 +773,30 @@ void T2FMasterMixEditor::AiFxPanel::resized()
     }
     for (int i = 0; i < pickers.size(); ++i) pickers[i]->setBounds (pickerSpec[(size_t) i].second);
     for (int i = 0; i < checks.size(); ++i) checks[i]->setBounds (checkRects[(size_t) i]);
+    trackView->setBounds (47, Yi (348.0f), 1834, Yi (452.0f) - Yi (348.0f));
+    tabTrack.setBounds (47, Yi (322.0f) - 15, 130, 30);
+    tabDetect.setBounds (185, Yi (322.0f) - 15, 150, 30);
+    clearBtn.setBounds (1881 - 140, Yi (322.0f) - 15, 140, 30);
+    zoomIn.setBounds (1881 - 140 - 46, Yi (322.0f) - 15, 38, 30);
+    zoomOut.setBounds (1881 - 140 - 92, Yi (322.0f) - 15, 38, 30);
+    followBtn.setBounds (1881 - 140 - 92 - 108, Yi (322.0f) - 15, 100, 30);
     for (int c = 0; c < trig.size(); ++c) trig[c]->setBounds (colXs[c] + 218, Yi (555.0f) - 17, 122, 34);
     radioCheck->setBounds (colXs[4] + 18, Yi (555.0f) - 18, 196, 36);
     radioPicker->setBounds (colXs[4] + 112, Yi (626.0f) - 20, 225, 40);
     for (int i = 0; i < radioKnobs.size(); ++i) radioKnobs[i]->setBounds (colXs[4] + juce::roundToInt (slots[i].x) - 50, Yi (880.0f) - 50, 100, 100);
 }
 
-void T2FMasterMixEditor::AiFxPanel::setPage (int p) { page = p; repaint(); }
+void T2FMasterMixEditor::AiFxPanel::setPage (int p)
+{
+    page = p;
+    const bool tr = page == 0;
+    trackView->setVisible (tr);
+    for (auto* b : { &followBtn, &zoomOut, &zoomIn, &clearBtn }) b->setVisible (tr);
+    tabTrack.lit = tr; tabDetect.lit = ! tr;
+    followBtn.lit = trackView->follow;
+    for (auto* b : { &tabTrack, &tabDetect, &followBtn }) b->repaint();
+    repaint();
+}
 
 void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
 {
@@ -790,9 +828,8 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (47, Y (306), 1834, 1.2f));
     g.setFont (font (20.0f, W::semibold)); g.setColour (col::label);
-    g.drawText (juce::String::fromUTF8 ("DÉTECTION DE PHRASES (IA)"), juce::Rectangle<float> (47, Y (320), 500, 26), juce::Justification::centredLeft);
-
-    // ---- affichage des phrases et des effets placés
+    // ---- affichage des phrases et des effets placés (onglet DÉTECTION IA)
+    if (page == 1)
     {
         const juce::Rectangle<float> wb (47, Y (351), 1834, Y (447) - Y (351));
         g.setColour (juce::Colour (0xff10141b)); g.fillRoundedRectangle (wb, 10.0f);
@@ -923,7 +960,7 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         g.setFont (font (17.0f, W::bold)); g.setColour (col::text);
         g.drawText (juce::String::fromUTF8 ("EFFETS À LA MAIN"), hb.withHeight (30).translated (14, 6), juce::Justification::centredLeft);
         g.setFont (font (15.0f, W::medium)); g.setColour (col::label);
-        g.drawFittedText (juce::String::fromUTF8 ("Allume DÉCLENCHER (ou dessine son automation) là où tu veux l'effet. "
+        g.drawFittedText (juce::String::fromUTF8 ("Glisse dans la PISTE FX pour poser un effet sur tes mesures, ou allume DÉCLENCHER. "
                                                   "FRÉQUENCE « Manuel » : seulement tes effets."),
                           hb.reduced (14, 0).withTrimmedTop (36).withTrimmedBottom (8).toNearestInt(), juce::Justification::topLeft, 4, 0.9f);
     }
