@@ -122,7 +122,7 @@ private:
       pRvOn, pRvMode, pRvLen, pRvPos, pRvVerb, pRvLevel,
       pEcOn, pEcMode, pEcStyle, pEcSync, pEcDiv, pEcMs, pEcFb, pEcLevel, pEcPing, pEcLow, pEcHigh, pEcDuck,
       pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel,
-      pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pRadioType, pRadioMix, pRadioDrive, pRadioNoise;
+      pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pBypClean, pBypPitch, pBypDyn, pBypSpace, pBypFinal, pCompMix, pRadioType, pRadioMix, pRadioDrive, pRadioNoise;
 
     double sr = 48000.0;
     double chunkPpqOffset = 0.0;   // décalage de position quand l'hôte envoie un très grand bloc
@@ -156,8 +156,31 @@ private:
     int osActive = 2;
     bool aiActive = false;
     int fadeState = 0;          // 0 = normal, 1 = fondu de sortie en cours
+    juce::SmoothedValue<float> modeFade;   // fondu de bascule (10 ms, indépendant de la taille du bloc)
+
+    // bypass d'un grand module : fondu entre le traité et le direct retardé de la latence du module
+    struct GroupBypass
+    {
+        std::array<t2f::dsp::DelayLine, 2> d;
+        juce::SmoothedValue<float> wet;
+        void prepare (double sr, int maxLat) { for (auto& x : d) x.prepare (maxLat); wet.reset (sr, 0.03); wet.setCurrentAndTargetValue (1.0f); }
+        void reset() { for (auto& x : d) x.reset(); }
+        void capture (float* const* data, int nch, int n) noexcept { for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) d[(size_t) c].push (data[c][i]); }
+        void mix (float* const* data, int nch, int n, int lat, bool bypassed) noexcept
+        {
+            wet.setTargetValue (bypassed ? 0.0f : 1.0f);
+            if (! wet.isSmoothing() && wet.getCurrentValue() >= 1.0f) return;
+            for (int i = 0; i < n; ++i)
+            {
+                const float w = wet.getNextValue();
+                for (int c = 0; c < nch; ++c) data[c][i] = w * data[c][i] + (1.0f - w) * d[(size_t) c].tap (lat + n - 1 - i);
+            }
+        }
+    };
+    GroupBypass gbClean, gbPitch, gbDyn, gbSpace, gbFinal;
     juce::SmoothedValue<float> bypassSm, autoGainSm;
     float autoGainDb = 0.0f;
+    int limiterLookahead = 0;
 
     // AI ASSIST
     std::atomic<bool> assistRunning { false };

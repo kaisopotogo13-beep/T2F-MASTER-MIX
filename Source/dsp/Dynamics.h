@@ -229,15 +229,18 @@ namespace t2f::dsp
                 const float g = grFast + held * std::max (0.0f, grSlow - grFast);
 
                 peakGr = std::max (peakGr, g);
-                const float k = dbToGain (-g) * mk;
+                const float k = (1.0f - mix) + mix * dbToGain (-g) * mk;
                 for (int c = 0; c < numCh; ++c) data[c][i] *= k;
             }
             grDb = peakGr;
         }
 
         float grDb = 0.0f;
+        // compression parallèle : 1 = 100 % compressé
+        void setMix (float m01) noexcept { mix = juce::jlimit (0.0f, 1.0f, m01); }
 
     private:
+        float mix = 1.0f;
         float lvlRef = -24.0f, refCoef = 0.9999f;
         float staticGr (float x) const
         {
@@ -421,7 +424,9 @@ namespace t2f::dsp
             boxSum = win; dPos = rPos = 0; rel = 1.0f; recount = 0;
             for (auto& h : hist) h = { 0, 0, 0 };
         }
-        int getLatency() const noexcept { return look; }
+        int getLatency() const noexcept { return softOnly ? 0 : look; }
+        // Live Monitor : simple écrêteur doux, sans anticipation (zéro latence)
+        void setSoftOnly (bool s) noexcept { if (s != softOnly) { softOnly = s; reset(); } }
 
         void setParams (float ceilingDb, float releaseMs, float driveDb)
         {
@@ -433,6 +438,26 @@ namespace t2f::dsp
         void process (float* const* data, int numCh, int n) noexcept
         {
             numCh = std::min (numCh, 2);
+            if (softOnly)
+            {
+                float minG = 1.0f;
+                const float knee = 0.7f * ceil;
+                for (int c = 0; c < numCh; ++c)
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const float x = data[c][i] * drive, a = std::abs (x);
+                        float y = x;
+                        if (a > knee)
+                        {
+                            const float over = (a - knee) / (ceil - knee);
+                            y = std::copysign (knee + (ceil - knee) * std::tanh (over), x);
+                            minG = std::min (minG, std::abs (y) / a);
+                        }
+                        data[c][i] = y;
+                    }
+                grDb = -gainToDb (minG, -60.0f);
+                return;
+            }
             float minG = 1.0f;
             for (int i = 0; i < n; ++i)
             {
@@ -492,5 +517,6 @@ namespace t2f::dsp
         std::vector<float> minRing, boxRing;
         double boxSum = 0;
         float rel = 1.0f, relCoef = 0.999f, ceil = 1.0f, drive = 1.0f;
+        bool softOnly = false;
     };
 }

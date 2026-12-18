@@ -143,6 +143,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     B (pid::stTrig,      juce::String::fromUTF8 ("Stutter Déclencher"), false);
 
     // ---- RADIO
+    B (pid::bypClean,    "Clean & Restore Bypass", false);
+    B (pid::bypPitch,    "Pitch & Tune Bypass", false);
+    B (pid::bypDyn,      juce::String::fromUTF8 ("Caractère & Dynamique Bypass"), false);
+    B (pid::bypSpace,    "Espace & Doubler Bypass", false);
+    B (pid::bypFinal,    "Auto-Gain & Limiter Bypass", false);
+    F (pid::compMix,     "Compresseur Mix", pct, 100.0f, fmtPct);
     B (pid::radioOn,     "Radio", false);
     B (pid::radioTrig,   juce::String::fromUTF8 ("Radio Déclencher"), false);
     C (pid::radioType,   "Radio Type", radioTypes(), 0);

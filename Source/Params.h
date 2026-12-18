@@ -101,6 +101,13 @@ namespace pid
     inline constexpr auto stTrig        = "stutterTrigger";
 
     // RADIO (effet sur la voix)
+    // bypass par grand module (v2.0)
+    inline constexpr auto bypClean      = "bypassClean";
+    inline constexpr auto bypPitch      = "bypassPitch";
+    inline constexpr auto bypDyn        = "bypassCharacter";
+    inline constexpr auto bypSpace      = "bypassSpace";
+    inline constexpr auto bypFinal      = "bypassFinal";
+    inline constexpr auto compMix       = "compMix";
     inline constexpr auto radioOn       = "radioOn";
     inline constexpr auto radioTrig     = "radioTrigger";
     inline constexpr auto radioType     = "radioType";

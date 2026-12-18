@@ -39,7 +39,9 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pStOn, pid::stOn); bind (pStTarget, pid::stTarget); bind (pStDiv, pid::stDiv); bind (pStRep, pid::stRepeats);
     bind (pStFb, pid::stDecay); bind (pStFx, pid::stFx); bind (pStLevel, pid::stLevel);
     bind (pBvTrig, pid::bvTrig); bind (pRvTrig, pid::rvTrig); bind (pEcTrig, pid::ecTrig); bind (pStTrig, pid::stTrig);
-    bind (pRadioOn, pid::radioOn); bind (pRadioTrig, pid::radioTrig); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
+    bind (pRadioOn, pid::radioOn); bind (pRadioTrig, pid::radioTrig);
+    bind (pBypClean, pid::bypClean); bind (pBypPitch, pid::bypPitch); bind (pBypDyn, pid::bypDyn); bind (pBypSpace, pid::bypSpace);
+    bind (pBypFinal, pid::bypFinal); bind (pCompMix, pid::compMix); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
     bind (pRadioDrive, pid::radioDrive); bind (pRadioNoise, pid::radioNoise);
 
     loadPreset (0);
@@ -63,12 +65,12 @@ juce::AudioProcessorParameter* T2FMasterMixProcessor::getBypassParameter() const
 //==============================================================================
 int T2FMasterMixProcessor::computeLatency (bool live, int osIndex, bool ai) const
 {
-    int l = declick.getLatency() + limiter.getLatency();
-    if (! live) l += denoiser.getLatency() + spectralCleaner.getLatency() + pitch.getLatency();
-    // latence du sur-échantillonnage
+    // Live Monitor : aucun module à anticipation, suréchantillonnage 1x, limiteur sans anticipation → 0 échantillon
+    if (live) return 0;
     juce::ignoreUnused (osIndex);
+    int l = declick.getLatency() + limiterLookahead + denoiser.getLatency() + spectralCleaner.getLatency() + pitch.getLatency();
     l += saturation.getLatency();
-    if (ai && ! live) l += aifx.getLatency();
+    if (ai) l += aifx.getLatency();
     return l;
 }
 
@@ -96,7 +98,11 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     inAnalyzer.prepare (sr); outAnalyzer.prepare (sr);
 
     liveActive = pLive.get() > 0.5f;
-    osActive = (int) pOs.get();
+    osActive = liveActive ? 0 : (int) pOs.get();
+    limiter.setSoftOnly (false);
+    limiterLookahead = limiter.getLatency();
+    limiter.setSoftOnly (liveActive);
+    modeFade.reset (sr, 0.01); modeFade.setCurrentAndTargetValue (1.0f);
     aiActive = pAiOn.get() > 0.5f || fxTrack.hasAiBlocks();
     saturation.setOversampling (osActive);
     fadeState = 0;
@@ -110,6 +116,7 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     }
     saturation.setOversampling (osActive);
     for (auto& d : dryDelay) d.prepare (maxLat + maxBlock + 16);
+    for (auto* g : { &gbClean, &gbPitch, &gbDyn, &gbSpace, &gbFinal }) g->prepare (sr, maxLat + maxBlock + 16);
     dryBuf.setSize (2, maxBlock, false, true, true);
     aiSide.setSize (1, maxBlock, false, true, true);
 
@@ -137,6 +144,7 @@ void T2FMasterMixProcessor::readParameters()
     saturation.setParams ((int) pSatMode.get(), pSatDrive.get() * 0.01f);
     doubler.setParams ((int) std::round (pVoices.get()), pSpread.get() * 0.01f, pDetune.get());
     comp.setParams (pCompAmt.get() * 0.01f, pRatio.get(), pAtk.get(), pRel.get());
+    comp.setMix (pCompMix.get() * 0.01f);
     dynamicEq.setParams (pDeqDyn.get() > 0.5f, pDeqShelf.get() > 0.5f,
                          { pF1.get(), pF2.get(), pF3.get() }, { pG1.get(), pG2.get(), pG3.get() });
     air.setParams (pAir.get() * 0.01f);
@@ -215,25 +223,27 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     float* data[2] = { L, R };
 
     // ---- changement de mode (Live Monitor / sur-échantillonnage) : fondu, bascule, fondu
-    float fadeFrom = 1.0f, fadeTo = 1.0f;
     const bool wantLive = pLive.get() > 0.5f;
-    const int wantOs = (int) pOs.get();
+    const int wantOs = wantLive ? 0 : (int) pOs.get();   // Live Monitor : suréchantillonnage forcé à 1x
     const bool wantAi = pAiOn.get() > 0.5f || fxTrack.hasAiBlocks();
-    if (fadeState == 1)
+    if (fadeState == 1 && ! modeFade.isSmoothing())   // le fondu de sortie est fini : on bascule en silence
     {
         const bool liveChanged = wantLive != liveActive;
         if (wantAi != aiActive || liveChanged) aifx.reset();
         liveActive = wantLive; osActive = wantOs; aiActive = wantAi;
         saturation.setOversampling (osActive);
         if (liveChanged) { spectralCleaner.reset(); pitch.reset(); denoiser.softReset(); }
+        limiter.setSoftOnly (liveActive);
+        if (liveChanged) declick.reset();
         for (auto& d : dryDelay) d.reset();
+        for (auto* g : { &gbClean, &gbPitch, &gbDyn, &gbSpace, &gbFinal }) g->reset();
         totalLatency = computeLatency (liveActive, osActive, aiActive);
         setLatencySamples (totalLatency);
-        fadeFrom = 0.0f; fadeTo = 1.0f; fadeState = 0;
+        modeFade.setTargetValue (1.0f); fadeState = 0;
     }
-    else if (wantLive != liveActive || wantOs != osActive || wantAi != aiActive)
+    else if (fadeState == 0 && (wantLive != liveActive || wantOs != osActive || wantAi != aiActive))
     {
-        fadeFrom = 1.0f; fadeTo = 0.0f; fadeState = 1;
+        modeFade.setTargetValue (0.0f); fadeState = 1;
     }
 
     // ---- entrée : mesures et chemin direct retardé
@@ -259,20 +269,27 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         inAnalyzer.process (L, R, n, pitch.detectedHz);
     }
 
-    // ---- CLEAN & RESTORE
-    declick.process (data, nch, n);
+    // ---- A. CLEAN & RESTORE
+    gbClean.capture (data, nch, n);
+    int latClean = 0;
     if (! liveActive)
     {
+        declick.process (data, nch, n);
         denoiser.process (data, nch, n);
         spectralCleaner.process (data, nch, n);
+        latClean = declick.getLatency() + denoiser.getLatency() + spectralCleaner.getLatency();
     }
-    deesser.process (data, nch, n);
     clarity.process (data, nch, n);
+    gbClean.mix (data, nch, n, latClean, pBypClean.get() > 0.5f);
 
-    // ---- VOCAL FX & CHARACTER
+    // ---- B. PITCH & TUNE
+    gbPitch.capture (data, nch, n);
     if (! liveActive) pitch.process (data, nch, n);
+    gbPitch.mix (data, nch, n, liveActive ? 0 : pitch.getLatency(), pBypPitch.get() > 0.5f);
+
+    // ---- C. CARACTÈRE & DYNAMIQUE : saturation → compresseur → de-esser → EQ dynamique + air
+    gbDyn.capture (data, nch, n);
     saturation.process (buffer, nch, n);
-    doubler.process (data, nch, n);
 
     // ---- MASTER DYNAMICS & POLISH
     {
@@ -286,20 +303,26 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) pk[c] = std::max (pk[c], std::abs (data[c][i]));
         for (int c = 0; c < 2; ++c) meters.compOutPeak[c].store (std::max (meters.compOutPeak[c].load(), pk[nch > 1 ? c : 0]));
     }
+    deesser.process (data, nch, n);   // après saturation et compression : les « s » qu'elles font ressortir sont repris
     dynamicEq.process (data, nch, n);
     air.process (data, nch, n);
+    gbDyn.mix (data, nch, n, saturation.getLatency(), pBypDyn.get() > 0.5f);
     // voix sans réverb pour l'analyse des phrases de l'AI FX
     if (aiActive && ! liveActive)
     {
         float* sd = aiSide.getWritePointer (0);
         for (int i = 0; i < n; ++i) sd[i] = nch > 1 ? 0.5f * (data[0][i] + data[1][i]) : data[0][i];
     }
+    // ---- D. ESPACE : doubleur + réverb / délai, puis radio
+    gbSpace.capture (data, nch, n);
+    doubler.process (data, nch, n);
     space.process (data, nch, n);
+    gbSpace.mix (data, nch, n, 0, pBypSpace.get() > 0.5f);
     radio.process (data, nch, n);
 
     // ---- AUTO-GAIN : même loudness qu'en entrée (avant le limiteur)
     preLoud.process (L, R, n);
-    if (pAutoGain.get() > 0.5f)
+    if (pAutoGain.get() > 0.5f && pBypFinal.get() < 0.5f)
     {
         if (inLoud.shortTerm > -50.0f && preLoud.shortTerm > -70.0f)
         {
@@ -309,7 +332,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             autoGainDb += k * (target - autoGainDb);
         }
     }
-    else autoGainDb += 0.1f * (0.0f - autoGainDb);
+    else autoGainDb += (1.0f - std::exp (-(float) n / (float) (sr * 0.05))) * (0.0f - autoGainDb);   // retour à 0 dB en ~50 ms
     autoGainSm.setTargetValue (dsp::dbToGain (autoGainDb));
     for (int i = 0; i < n; ++i)
     {
@@ -320,7 +343,10 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     // ---- AI FX (backverb, reverse, échos, stutter placés automatiquement)
     if (aiActive && ! liveActive) aifx.process (data, aiSide.getReadPointer (0), nch, n);
 
+    // ---- E. FINITION : limiteur (l'auto-gain se coupe aussi avec ce bypass)
+    gbFinal.capture (data, nch, n);
     limiter.process (data, nch, n);
+    gbFinal.mix (data, nch, n, limiter.getLatency(), pBypFinal.get() > 0.5f);
 
     // ---- sortie : bypass et fondus
     {
@@ -328,7 +354,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         for (int i = 0; i < n; ++i)
         {
             const float b = bypassSm.getNextValue();
-            const float f = fadeFrom + (fadeTo - fadeFrom) * (float) i / (float) n;
+            const float f = modeFade.getNextValue();
             for (int c = 0; c < nch; ++c)
             {
                 const float y = f * (data[c][i] * (1.0f - b) + dryBuf.getSample (c, i) * b);

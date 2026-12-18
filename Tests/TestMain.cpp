@@ -181,6 +181,33 @@ int main (int argc, char** argv)
             check (idx - 1000 == L, juce::String::formatted ("Bypass aligné sur la latence annoncée (%d / %d)", idx - 1000, L));
         }
 
+        // 3b) v2.0 : Live Monitor = zéro latence ; tous les modules en bypass = entrée exacte, alignée
+        {
+            std::unique_ptr<juce::AudioProcessor> q (createPluginFilter());
+            q->setPlayConfigDetails (2, 2, sr, 256);
+            setParam (*q, "liveMonitor", 1.0f);
+            q->prepareToPlay (sr, 256);
+            check (q->getLatencySamples() == 0, juce::String::formatted ("Live Monitor : latence %d échantillon(s)", q->getLatencySamples()));
+            juce::AudioBuffer<float> v (2, (int) sr * 2);
+            for (int i = 0; i < v.getNumSamples(); ++i) { const float x = 0.5f * std::sin (0.05f * i) * (i % 9000 < 6000 ? 1.0f : 0.0f); v.setSample (0, i, x); v.setSample (1, i, x); }
+            auto r = run (*q, v, 64);
+            check (r.finite && r.peak <= 1.0f, juce::String::formatted ("Live Monitor : blocs de 64, crête %.3f", r.peak));
+
+            std::unique_ptr<juce::AudioProcessor> b (createPluginFilter());
+            b->setPlayConfigDetails (2, 2, sr, 256);
+            for (auto id : { "bypassClean", "bypassPitch", "bypassCharacter", "bypassSpace", "bypassFinal" }) setParam (*b, id, 1.0f);
+            b->prepareToPlay (sr, 256);
+            const int L = b->getLatencySamples();
+            juce::AudioBuffer<float> warm (2, (int) sr); warm.clear(); run (*b, warm, 256);
+            juce::AudioBuffer<float> a (2, L + 8192); a.clear();
+            a.setSample (0, 1000, 0.5f); a.setSample (1, 1000, 0.5f);
+            run (*b, a, 256);
+            int idx = 0; float best = 0;
+            for (int i = 0; i < a.getNumSamples(); ++i) if (std::abs (a.getSample (0, i)) > best) { best = std::abs (a.getSample (0, i)); idx = i; }
+            check (idx - 1000 == L && std::abs (best - 0.5f) < 0.01f,
+                   juce::String::formatted ("Bypass de tous les modules : impulsion intacte (%.3f) et alignée (%d / %d)", best, idx - 1000, L));
+        }
+
         // 4) Silence en entrée -> silence en sortie (pas de bruit propre)
         {
             p->setCurrentProgram (0);
