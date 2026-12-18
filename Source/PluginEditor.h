@@ -85,8 +85,6 @@ private:
         // page 0 : AI FX (4 colonnes) ; page 1 : RADIO
         int page = 0;
         void setPage (int p);
-        void paintRadioPage (juce::Graphics& g);
-        t2f::ui::HeaderButton tabAi { "AI FX" }, tabRadio { "RADIO" };
         // boutons DÉCLENCHER (paramètres automatisables)
         struct ParamPill : public t2f::ui::HeaderButton
         {

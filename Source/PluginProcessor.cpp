@@ -39,7 +39,7 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pStOn, pid::stOn); bind (pStTarget, pid::stTarget); bind (pStDiv, pid::stDiv); bind (pStRep, pid::stRepeats);
     bind (pStFb, pid::stDecay); bind (pStFx, pid::stFx); bind (pStLevel, pid::stLevel);
     bind (pBvTrig, pid::bvTrig); bind (pRvTrig, pid::rvTrig); bind (pEcTrig, pid::ecTrig); bind (pStTrig, pid::stTrig);
-    bind (pRadioOn, pid::radioOn); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
+    bind (pRadioOn, pid::radioOn); bind (pRadioTrig, pid::radioTrig); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
     bind (pRadioDrive, pid::radioDrive); bind (pRadioNoise, pid::radioNoise);
 
     loadPreset (0);
@@ -142,7 +142,7 @@ void T2FMasterMixProcessor::readParameters()
     air.setParams (pAir.get() * 0.01f);
     space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
-    radio.setParams (pRadioOn.get() > 0.5f, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
+    radio.setParams (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
     {
         t2f::dsp::AiFx::Settings a;
         a.on = pAiOn.get() > 0.5f; a.amount = pAiAmt.get() * 0.01f; a.rate = (int) pAiRate.get();

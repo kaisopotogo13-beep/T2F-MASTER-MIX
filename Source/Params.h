@@ -102,6 +102,7 @@ namespace pid
 
     // RADIO (effet sur la voix)
     inline constexpr auto radioOn       = "radioOn";
+    inline constexpr auto radioTrig     = "radioTrigger";
     inline constexpr auto radioType     = "radioType";
     inline constexpr auto radioMix      = "radioMix";
     inline constexpr auto radioDrive    = "radioDrive";

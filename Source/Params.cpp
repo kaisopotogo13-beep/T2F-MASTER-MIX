@@ -144,6 +144,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
 
     // ---- RADIO
     B (pid::radioOn,     "Radio", false);
+    B (pid::radioTrig,   juce::String::fromUTF8 ("Radio Déclencher"), false);
     C (pid::radioType,   "Radio Type", radioTypes(), 0);
     F (pid::radioMix,    "Radio Dosage", pct, 100.0f, fmtPct);
     F (pid::radioDrive,  "Radio Saturation", pct, 50.0f, fmtPct);
