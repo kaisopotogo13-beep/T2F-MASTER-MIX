@@ -877,6 +877,7 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
             const double a = (double) m.a / d.sr, b = (double) m.b / d.sr;
             if (b < t0 || a > t1) continue;
             const float xa = std::max (wb.getX(), xOf (a)), xb = std::min (wb.getRight(), xOf (b));
+            if (m.type < 0 || m.type > 4) continue;
             const auto c = colAccent[m.type];
             g.setColour (c.withAlpha (0.13f)); g.fillRect (juce::Rectangle<float> (xa, wb.getY() + 2, xb - xa, wb.getHeight() - 4));
             for (float x : { xa, xb })

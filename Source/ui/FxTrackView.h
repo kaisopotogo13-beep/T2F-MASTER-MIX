@@ -23,7 +23,8 @@ namespace t2f::ui
         }
 
         std::array<juce::Colour, FxTrack::numTypes> colours {
-            juce::Colour (0xff3fe0e6), juce::Colour (0xffb06cff), juce::Colour (0xff3aa8ff), juce::Colour (0xffffa53a), juce::Colour (0xffff4fc4) };
+            juce::Colour (0xff3fe0e6), juce::Colour (0xffb06cff), juce::Colour (0xff3aa8ff), juce::Colour (0xffffa53a), juce::Colour (0xffff4fc4),
+            juce::Colour (0xffffd84a), juce::Colour (0xff5ef2a0) };
         bool follow = true;
 
         void clearAll() { blocks.clear(); commit(); }
@@ -36,7 +37,7 @@ namespace t2f::ui
 
             const auto lane0 = lanesArea();
             const float lh = laneH();
-            static const char* names[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER", "RADIO" };
+            static const char* names[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN" };
             // étiquettes
             for (int k = 0; k < FxTrack::numTypes; ++k)
             {

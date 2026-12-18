@@ -29,6 +29,9 @@ namespace t2f::dsp
             bool ecOn = true; int ecMode = 0, ecStyle = 0; bool ecSync = true; int ecDiv = 7;
             float ecMs = 375.0f, ecFb = 0.4f, ecLevel = 0.5f; bool ecPing = true; float ecLow = 300.0f, ecHigh = 6500.0f; bool ecDuck = true;
             bool stOn = false; int stTarget = 0, stDiv = 4, stRepeats = 4, stFx = 0; float stFb = 0.75f, stLevel = 0.7f;
+            // v2.0 : tape stop (zones posées à la main) et auto-pan rythmique (fins de phrases + zones)
+            int tsLen = 1; float tsCurve = 0.5f;
+            bool panOn = false; int panDiv = 1; float panDepth = 0.7f;
         };
 
         static constexpr double lookSec = 2.0;     // regard en avance
@@ -43,6 +46,8 @@ namespace t2f::dsp
             for (auto& r : inR) r.assign ((size_t) size, 0.0f);
             for (auto& r : wet) r.assign ((size_t) size, 0.0f);
             dryG.assign ((size_t) size, 1.0f);
+            panG.assign ((size_t) size, 0.0f);
+            for (auto& r : outR) r.assign ((size_t) std::max (1024, (int) (sr * 4.5)), 0.0f);
             sendG.assign ((size_t) size, 0.0f);
             for (auto& d : ec) d.prepare ((int) (sr * 4.2));
             tmpL.assign ((size_t) (sr * 3.0), 0.0f); tmpR = tmpL;
@@ -69,6 +74,8 @@ namespace t2f::dsp
             inPhrase = false; silence = 1000000; activeHops = 0;
             speechRef = -50.0f; floorDb = -80.0f; prevDb.fill (-100.0f);
             armHist.fill (0); ecGate = 0.0f; armPrev = armDone = 0; armStart.fill (0); manualBv = -1;
+            std::fill (panG.begin(), panG.end(), 0.0f); for (auto& r : outR) std::fill (r.begin(), r.end(), 0.0f);
+            tsActive = false; tsRead = 0.0; tsFadeIn = 0; panAmt = 0.0f;
             phraseIdx = 0; lastFx = -(1LL << 40); stCount = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
             { const juce::SpinLock::ScopedLockType sl (logLock); marks.fill ({}); envHist.fill (0.0f); markW = 0; outNow = 0; inNow = 0; }
             duck.env = 0; wow = 0; crushHold[0] = crushHold[1] = 0; crushCount = 0;
@@ -87,7 +94,7 @@ namespace t2f::dsp
         }
         void setTempo (double bpm) { if (bpm > 30.0 && bpm < 300.0) tempo = bpm; }
         // déclencheurs manuels (automation) : bit 0 backverb, 1 reverse, 2 écho, 3 stutter — à l'heure de l'ENTRÉE
-        void setTriggers (int bits) noexcept { armNow = bits & 15; }
+        void setTriggers (int bits) noexcept { armNow = bits & (15 | 32 | 64); }
         void setSettings (const Settings& s)
         {
             st = s;
@@ -144,7 +151,8 @@ namespace t2f::dsp
                         dl += wet[(size_t) (2 * k)][r] * lvlSm[(size_t) k]; dr += wet[(size_t) (2 * k + 1)][r] * lvlSm[(size_t) k];
                     }
                 }
-                for (auto& w8 : wet) w8[r] = 0.0f; dryG[r] = 1.0f; sendG[r] = 0.0f;
+                const float panAuto = panG[r];
+                for (auto& w8 : wet) w8[r] = 0.0f; dryG[r] = 1.0f; sendG[r] = 0.0f; panG[r] = 0.0f;
                 // historique de niveau, à l'heure de l'ENTRÉE : on voit aussi la voix qui arrive
                 envPk = std::max (envPk, std::abs (0.5f * (xl + xr)));
                 if (++envCnt >= envStep)
@@ -183,8 +191,10 @@ namespace t2f::dsp
                     duck.env = lv > duck.env ? lv + duck.aA * (duck.env - lv) : lv + duck.aR * (duck.env - lv);
                     eg *= 1.0f / (1.0f + 4.0f * duck.env);
                 }
-                data[0][i] = dl + tlv * eg;
-                if (numCh > 1) data[1][i] = dr + trv * eg;
+                float yl = dl + tlv * eg, yr = dr + trv * eg;
+                if (o >= 0) finalFx (o, yl, yr, panAuto, numCh);
+                data[0][i] = yl;
+                if (numCh > 1) data[1][i] = yr;
                 ++t;
             }
             runStartJob();
@@ -213,6 +223,59 @@ namespace t2f::dsp
         //   écho     : tout ce qui est chanté dans la zone part dans l'écho
         //   stutter  : la zone est hachée (le début de la zone répété jusqu'à la fin)
         static constexpr double zoneMax = 1.6;
+
+        //------------------------------------------------------------------
+        // Sortie finale : TAPE STOP (bit 5) et AUTO-PAN rythmique (bit 6), en temps réel sur la sortie
+        static constexpr float tsBeats[5] { 0.25f, 0.5f, 1.0f, 2.0f, 4.0f };   // 1/4 temps, 1/2 temps, 1 temps, 2 temps, 1 mesure
+        void finalFx (long long o, float& yl, float& yr, float panAuto, int numCh) noexcept
+        {
+            const auto osz = (long long) outR[0].size();
+            const size_t w = (size_t) (o % osz);
+            outR[0][w] = yl; outR[1][w] = yr;
+            const int a = armAt (o);
+
+            // ---- TAPE STOP : la lecture ralentit jusqu'à l'arrêt, puis silence jusqu'à la fin de la zone
+            if ((a & 32) && ! tsActive) { tsActive = true; tsStart = o; tsRead = 0.0; tsFadeIn = 0; }
+            if (! (a & 32) && tsActive) { tsActive = false; tsFadeIn = std::max (16, (int) (sr * 0.008)); }
+            if (tsActive)
+            {
+                const double len = std::max (64.0, beatSec() * tsBeats[juce::jlimit (0, 4, st.tsLen)] * sr);
+                const double prog = std::min (1.0, (double) (o - tsStart) / len);
+                // courbe : 0 = linéaire, 1 = freine d'un coup à la fin
+                const double speed = std::pow (1.0 - prog, 0.6 + 1.6 * st.tsCurve);
+                tsRead += speed;
+                const double pos = (double) tsStart + tsRead;
+                const long long ip = (long long) std::floor (pos);
+                const float fr = (float) (pos - (double) ip);
+                auto rd = [&] (int c, long long k) { return outR[(size_t) c][(size_t) (((k % osz) + osz) % osz)]; };
+                const float amp = speed > 0.04 ? 1.0f : (float) (speed / 0.04);
+                yl = (rd (0, ip) + fr * (rd (0, ip + 1) - rd (0, ip))) * amp;
+                yr = (rd (1, ip) + fr * (rd (1, ip + 1) - rd (1, ip))) * amp;
+                if (ip >= o) { yl = outR[0][w] * amp; yr = outR[1][w] * amp; }
+            }
+            else if (tsFadeIn > 0)
+            {
+                const float g = 1.0f - (float) tsFadeIn / (float) std::max (16, (int) (sr * 0.008));
+                yl *= g; yr *= g; --tsFadeIn;
+            }
+
+            // ---- AUTO-PAN : panoramique calé sur le tempo (fins de phrases en auto + zones à la main)
+            const float want = std::max ((a & 64) ? 1.0f : 0.0f, panAuto);
+            panAmt = want + gateA * (panAmt - want);
+            if (numCh > 1 && panAmt > 0.001f)
+            {
+                static constexpr float pDiv[4] { 2.0f, 1.0f, 0.5f, 0.25f };   // période en temps : 1/2, 1/4, 1/8, 1/16
+                const double period = beatSec() * pDiv[juce::jlimit (0, 3, st.panDiv)] * 2.0 * sr;
+                const double ph = std::fmod ((double) o / period, 1.0);
+                const float p = panAmt * st.panDepth * (float) std::sin (2.0 * pi * ph);   // -1 gauche … +1 droite
+                const float th = (p + 1.0f) * 0.25f * (float) pi;
+                const float m = 0.5f * (yl + yr), s = 0.5f * (yl - yr);
+                const float gl = std::cos (th) * 1.41421356f, gr = std::sin (th) * 1.41421356f;
+                const float mixP = panAmt;
+                yl = (1.0f - mixP) * yl + mixP * (m * gl + s);
+                yr = (1.0f - mixP) * yr + mixP * (m * gr - s);
+            }
+        }
         void manualEdges() noexcept
         {
             const int cur = st.on ? armNow : 0;
@@ -412,6 +475,19 @@ namespace t2f::dsp
                     if (canRev) doRev = ! doEcho && (pick == 1 || ! doSt);
                     doSt = doSt && ! doEcho && ! (canRev && doRev);
                 }
+            }
+            if (st.panOn && endJob.ws > outPos + 64)
+            {
+                // auto-pan sur la fin de phrase et sa queue (2 temps)
+                const long long a = endJob.ws, b = endJob.end + (long long) (2.0 * beatSec() * sr);
+                const int ramp = (int) (sr * 0.05);
+                for (long long p = a; p < b && p < t + (long long) mask / 2; ++p)
+                {
+                    const float g = std::min ({ 1.0f, (float) (p - a) / ramp, (float) (b - p) / ramp });
+                    auto& d = panG[(size_t) (p & mask)];
+                    d = std::max (d, g);
+                }
+                addMark (6, a, b);
             }
             if (! spaced (endJob.end)) doRev = doEcho = doSt = false;
             if (st.rate == 0 && doSt && (doEcho || (doRev && st.rvMode == 0)) && (++stCount % 3) != 0) doSt = false;   // le stutter reste rare
@@ -734,6 +810,9 @@ namespace t2f::dsp
         int armNow = 0, armPrev = 0, armDone = 0;
         std::array<long long, 4> armStart {};
         long long manualBv = -1, manualBvAt = 0;
+        std::vector<float> panG;
+        std::array<std::vector<float>, 2> outR;
+        bool tsActive = false; long long tsStart = 0; double tsRead = 0.0; int tsFadeIn = 0; float panAmt = 0.0f;
         float ecGate = 0.0f, gateA = 0.99f, lvlA = 0.99f;
         std::array<float, 4> lvlTarget {};
         struct BvJob { bool active = false; long long start = 0; int len = 0, grab = 0, done = 0; float pk = 0; };

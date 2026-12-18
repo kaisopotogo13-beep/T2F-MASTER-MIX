@@ -42,6 +42,8 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pRadioOn, pid::radioOn); bind (pRadioTrig, pid::radioTrig);
     bind (pBypClean, pid::bypClean); bind (pBypPitch, pid::bypPitch); bind (pBypDyn, pid::bypDyn); bind (pBypSpace, pid::bypSpace);
     bind (pBypFinal, pid::bypFinal); bind (pCompMix, pid::compMix);
+    bind (pTsTrig, pid::tsTrig); bind (pTsLen, pid::tsLen); bind (pTsCurve, pid::tsCurve);
+    bind (pPanOn, pid::panOn); bind (pPanTrig, pid::panTrig); bind (pPanDiv, pid::panDiv); bind (pPanDepth, pid::panDepth);
     bind (pTuneKey, pid::tuneKey); bind (pTuneType, pid::tuneType); bind (pRetune, pid::tuneRetune); bind (pHuman, pid::tuneHumanize); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
     bind (pRadioDrive, pid::radioDrive); bind (pRadioNoise, pid::radioNoise);
 
@@ -153,7 +155,7 @@ void T2FMasterMixProcessor::readParameters()
     air.setParams (pAir.get() * 0.01f);
     space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
-    radio.setParams (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f || (trackBits & 16) != 0, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
+    radio.setParams (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f || (trackBitsAi & 16) != 0, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
     {
         t2f::dsp::AiFx::Settings a;
         a.on = pAiOn.get() > 0.5f; a.amount = pAiAmt.get() * 0.01f; a.rate = (int) pAiRate.get();
@@ -167,9 +169,11 @@ void T2FMasterMixProcessor::readParameters()
         a.ecPing = pEcPing.get() > 0.5f; a.ecLow = pEcLow.get(); a.ecHigh = pEcHigh.get(); a.ecDuck = pEcDuck.get() > 0.5f;
         a.stOn = pStOn.get() > 0.5f; a.stTarget = (int) pStTarget.get(); a.stDiv = (int) pStDiv.get();
         a.stRepeats = juce::roundToInt (pStRep.get()); a.stFb = pStFb.get() * 0.01f; a.stFx = (int) pStFx.get(); a.stLevel = pStLevel.get() * 0.01f;
+        a.tsLen = (int) pTsLen.get(); a.tsCurve = pTsCurve.get() * 0.01f;
+        a.panOn = pPanOn.get() > 0.5f; a.panDiv = (int) pPanDiv.get(); a.panDepth = pPanDepth.get() * 0.01f;
         aifx.setSettings (a);
         aifx.setTriggers ((pBvTrig.get() > 0.5f ? 1 : 0) | (pRvTrig.get() > 0.5f ? 2 : 0) | (pEcTrig.get() > 0.5f ? 4 : 0) | (pStTrig.get() > 0.5f ? 8 : 0)
-                          | (trackBits & 15));
+                          | (pTsTrig.get() > 0.5f ? 32 : 0) | (pPanTrig.get() > 0.5f ? 64 : 0) | (trackBitsAi & (15 | 32 | 64)));
     }
     // essai terminé sans licence : le son passe sans traitement
     bypassSm.setTargetValue ((pBypass.get() > 0.5f || ! t2f::License::get().canProcess()) ? 1.0f : 0.0f);
@@ -206,7 +210,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     const auto cpuStart = juce::Time::getHighResolutionTicks();
     // ---- position de lecture du logiciel : la PISTE FX déclenche ses effets ici
-    trackBits = 0;
+    trackBits = 0; trackBitsAi = 0;
     bool hostPlaying = false; double ppqNow = 0.0;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
@@ -217,7 +221,15 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             if (auto ppq = pos->getPpqPosition()) ppqNow = *ppq + chunkPpqOffset;
             else if (auto sec = pos->getTimeInSeconds()) ppqNow = *sec * fxTrack.bpm.load() / 60.0 + chunkPpqOffset;
             fxTrack.playing = hostPlaying;
-            if (hostPlaying) { fxTrack.playPpq = ppqNow; trackBits = fxTrack.bitsAt (ppqNow); }
+            if (hostPlaying)
+            {
+                fxTrack.playPpq = ppqNow;
+                trackBits = fxTrack.bitsAt (ppqNow);
+                // le son qui arrive à la radio / l'AI FX a déjà traversé les modules d'avant :
+                // on lit la piste à l'heure de CE son (sinon les effets tomberaient en retard)
+                const int pre = liveActive ? 0 : std::max (0, totalLatency - limiterLookahead - (aiActive ? aifx.getLatency() : 0));
+                trackBitsAi = fxTrack.bitsAt (ppqNow - pre * fxTrack.bpm.load() / 60.0 / sr);
+            }
         }
     readParameters();
 

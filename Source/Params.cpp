@@ -154,6 +154,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     B (pid::bypSpace,    "Espace & Doubler Bypass", false);
     B (pid::bypFinal,    "Auto-Gain & Limiter Bypass", false);
     F (pid::compMix,     "Compresseur Mix", pct, 100.0f, fmtPct);
+    B (pid::tsTrig,      juce::String::fromUTF8 ("Tape Stop Déclencher"), false);
+    C (pid::tsLen,       "Tape Stop Longueur", tsLengths(), 1);
+    F (pid::tsCurve,     "Tape Stop Courbe", pct, 50.0f, fmtPct);
+    B (pid::panOn,       "Auto-Pan (fins de phrases)", false);
+    B (pid::panTrig,     juce::String::fromUTF8 ("Auto-Pan Déclencher"), false);
+    C (pid::panDiv,      "Auto-Pan Division", panDivs(), 1);
+    F (pid::panDepth,    "Auto-Pan Profondeur", pct, 70.0f, fmtPct);
     B (pid::radioOn,     "Radio", false);
     B (pid::radioTrig,   juce::String::fromUTF8 ("Radio Déclencher"), false);
     C (pid::radioType,   "Radio Type", radioTypes(), 0);
