@@ -27,6 +27,14 @@ namespace t2f::dsp
 
             freq.assign ((size_t) bins, 0.0f);
             for (int k = 0; k < bins; ++k) freq[(size_t) k] = (float) (k * sr / N);
+            // bandes de l'affichage (40 Hz – 16 kHz, logarithmiques) calculées une fois ici : plus de pow() par trame
+            for (int b = 0; b < displayBands; ++b)
+            {
+                const float f0 = 40.0f * std::pow (400.0f, (float) b / displayBands);
+                const float f1 = 40.0f * std::pow (400.0f, (float) (b + 1) / displayBands);
+                displayK0[(size_t) b] = juce::jlimit (0, bins - 1, (int) (f0 * N / sr));
+                displayK1[(size_t) b] = juce::jlimit (displayK0[(size_t) b], bins - 1, (int) (f1 * N / sr));
+            }
 
             // pondérations des zones graves / médiums / aigus (transitions douces en octaves)
             wLow.assign ((size_t) bins, 0.0f); wMid = wLow; wHigh = wLow;
@@ -73,6 +81,7 @@ namespace t2f::dsp
 
         void reset()
         {
+            hopCount = 0;
             for (auto& c : ch)
             {
                 std::fill (c.inBuf.begin(), c.inBuf.end(), 0.0f);
@@ -168,9 +177,12 @@ namespace t2f::dsp
                 if (derevOn)
                 {
                     // amortissement : les aigus de la queue sont réduits davantage
+                    // (plafonné : DAMP n'éteint pas l'air ni les consonnes au-dessus de 6 kHz)
                     const float tilt = 1.0f + damp * juce::jlimit (0.0f, 1.5f, freq[(size_t) k] / 6000.0f);
-                    const float late = decay * histOld[k] * tilt;
-                    g = 1.0f - over * late / (p + 1.0e-12f);
+                    const float overT = std::min (over * tilt, 1.4f);
+                    const float late = decay * histOld[k];
+                    // dénominateur : la puissance instantanée OU lissée (la plus forte) → pas de creux sur une trame isolée
+                    g = 1.0f - overT * late / (std::max (p, ps) + 1.0e-12f);
                     g = std::max (floorG, g);
                 }
                 env[(size_t) k] = g;   // gain brut (lissé ensuite en fréquence et dans le temps)
@@ -240,10 +252,7 @@ namespace t2f::dsp
                 // affichage : réduction de résonance par bande logarithmique (40 Hz – 16 kHz)
                 for (int b = 0; b < displayBands; ++b)
                 {
-                    const float f0 = 40.0f * std::pow (400.0f, (float) b / displayBands);
-                    const float f1 = 40.0f * std::pow (400.0f, (float) (b + 1) / displayBands);
-                    const int k0 = juce::jlimit (0, bins - 1, (int) (f0 * N / sr));
-                    const int k1 = juce::jlimit (k0, bins - 1, (int) (f1 * N / sr));
+                    const int k0 = displayK0[(size_t) b], k1 = displayK1[(size_t) b];
                     float mn = 1.0f;
                     for (int k = k0; k <= k1; ++k) mn = std::min (mn, s.gRes[(size_t) k]);
                     resDisplay[(size_t) b].store (-gainToDb (mn, -24.0f));
@@ -258,6 +267,7 @@ namespace t2f::dsp
 
         double sr = 48000.0;
         int order = 10, N = 1024, hop = 256, bins = 513, pos = 0, hopCount = 0, lateDelay = 9;
+        std::array<int, displayBands> displayK0 {}, displayK1 {};
         float frameSec = 0.005f;
         std::unique_ptr<juce::dsp::FFT> fft;
         std::vector<float> win, freq, wLow, wMid, wHigh, work, env, tmpG;

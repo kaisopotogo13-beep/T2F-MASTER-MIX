@@ -63,8 +63,9 @@ namespace t2f::dsp
                     for (int c = 0; c < 2; ++c)
                     {
                         const auto& b = buf[(size_t) c];
-                        const float a = b[(size_t) (ip & mask)], bb = b[(size_t) ((ip + 1) & mask)];
-                        y[c] += g * (a + fr * (bb - a));
+                        // cubique (Catmull-Rom) : grave propre, sans voile ni repliement
+                        y[c] += g * catmullRom (b[(size_t) ((ip - 1) & mask)], b[(size_t) (ip & mask)],
+                                                b[(size_t) ((ip + 1) & mask)], b[(size_t) ((ip + 2) & mask)], fr);
                     }
                 }
                 const float inMono = 0.5f * (data[0][i] + data[numCh - 1][i]);

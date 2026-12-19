@@ -22,8 +22,8 @@ namespace t2f::dsp
         {
             sr = sampleRate;
             for (auto& c : ch) { c.lo.reset(); c.det.reset(); c.full.reset(); }
-            bandEnv.set (sr, 0.5f, 30.0f); fullEnv.set (sr, 3.0f, 60.0f);
-            gA = timeCoef (sr, 1.0f); gR = timeCoef (sr, 55.0f);
+            bandEnv.set (sr, 0.25f, 28.0f); fullEnv.set (sr, 3.0f, 60.0f);   // attaque plus rapide : le début du « s » est pris
+            gA = timeCoef (sr, 0.5f); gR = timeCoef (sr, 55.0f);
             refCoef = timeCoef (sr, 1500.0f);
             gain = 1.0f; lastF = -1.0f; ref = -12.0f; lastDb = 0.0f;
         }
@@ -102,10 +102,14 @@ namespace t2f::dsp
         {
             sr = sampleRate;
             for (auto& c : ch) { c.hp1.reset(); c.hp2.reset(); c.mud.reset(); c.pres.reset(); c.mudDet.reset(); c.exBand.reset(); c.exHp.reset();
-                                 c.exBand.bandpass (sr, 4200.0, 0.7); c.exHp.highpass (sr, 2500.0, 0.7); }
+                                 c.exBand.bandpass (sr, 4200.0, 0.7); c.exHp.highpass (sr, 2500.0, 0.7);
+                                 c.exSat.a = -1.0f; c.exSat.b = 1.0f; c.exSat.reset(); }   // u - tanh(u)
             lastMud = -1.0f;
             mudEnv.set (sr, 10.0f, 150.0f); fullEnv.set (sr, 10.0f, 150.0f);
             counter = 0; mudGainDb = 0.0f;
+            // lissage de la coupe de boue : mis à jour tous les 32 échantillons ; constante de temps fixe (3 ms)
+            // quelle que soit la fréquence d'échantillonnage (même réglage qu'avant à 48 kHz)
+            mudSmooth = 1.0f - timeCoef (sr / 32.0, 3.0f);
         }
 
         void setParams (float clarity01, const VoiceProfile& vp, bool harmonicRecovery, float denoiseReduction01)
@@ -135,7 +139,8 @@ namespace t2f::dsp
                     {
                         // excitation douce de la bande 2,5 – 7 kHz (harmoniques perdues)
                         const float band = s.exBand.process (x);
-                        const float ex = s.exHp.process (band - std::tanh (band * 4.0f) * 0.25f);
+                        // (band - tanh(4·band)/4) calculé en ADAA : harmoniques sans repliement ni dureté
+                        const float ex = s.exHp.process (s.exSat.process (band * 4.0f) * 0.25f);
                         x += ex * recover * 3.0f;
                     }
                     data[c][i] = x;
@@ -156,7 +161,7 @@ namespace t2f::dsp
             const float ratioDb = gainToDb (mudLevel + 1.0e-6f) - gainToDb (fullLevel + 1.0e-6f);
             const float dyn = juce::jlimit (0.0f, 1.0f, (ratioDb + 9.0f) / 6.0f);
             const float targetMud = -amount * (2.0f + 4.0f * dyn);
-            mudGainDb += 0.2f * (targetMud - mudGainDb);
+            mudGainDb += mudSmooth * (targetMud - mudGainDb);
             presGainDb = amount * 5.5f;
             for (auto& s : ch)
             {
@@ -169,12 +174,13 @@ namespace t2f::dsp
         }
         template <typename Fn> static void setCoefs (Biquad& d, Fn&& fn) { Biquad t; fn (t); d.b0 = t.b0; d.b1 = t.b1; d.b2 = t.b2; d.a1 = t.a1; d.a2 = t.a2; }
 
-        struct Chan { Biquad hp1, hp2, mud, pres, mudDet, exBand, exHp; };
+        struct Chan { Biquad hp1, hp2, mud, pres, mudDet, exBand, exHp; AdaaTanh exSat; };
         std::array<Chan, 2> ch;
         Envelope mudEnv, fullEnv;
         VoiceProfile prof = getProfile (0);
         double sr = 48000.0;
         float amount = 0.5f, recover = 0.0f, mudLevel = 0, fullLevel = 0, lastMud = -1.0f;
+        float mudSmooth = 0.2f;
         unsigned counter = 0;
     };
 
@@ -188,6 +194,8 @@ namespace t2f::dsp
         {
             sr = sampleRate; grFast = grSlow = 0.0f; held = 0.0f;
             rms.set (sr, 8.0f, 8.0f);   // vrai détecteur RMS (puissance moyennée ~8 ms)
+            // le détecteur n'écoute pas les graves de proximité (< 130 Hz) : pas de pompage ; le son, lui, garde ses graves
+            for (auto& h : scHp) { h.highpass (sr, 130.0, 0.7071); h.reset(); }
             lvlRef = -24.0f; refCoef = timeCoef (sr, 2500.0f);
         }
 
@@ -211,7 +219,7 @@ namespace t2f::dsp
             for (int i = 0; i < n; ++i)
             {
                 float d = 0.0f;
-                for (int c = 0; c < numCh; ++c) d = std::max (d, data[c][i] * data[c][i]);
+                for (int c = 0; c < numCh; ++c) { const float hx = scHp[(size_t) c].process (data[c][i]); d = std::max (d, hx * hx); }
                 const float lvl = 0.5f * gainToDb (rms.process (d), -240.0f);
                 // seuil automatique : suit le niveau moyen de la voix, la compression
                 // est donc la même que tu chantes fort ou doucement (comme un ingé qui règle le seuil)
@@ -250,6 +258,7 @@ namespace t2f::dsp
             return d * (1.0f - 1.0f / ratio);
         }
         Envelope rms;
+        std::array<Biquad, 2> scHp;
         double sr = 48000.0;
         float amount = 0, thr = -18, ratio = 3, aA = 0, aRf = 0, aRs = 0, makeupDb = 0, grFast = 0, grSlow = 0, held = 0;
     };
@@ -267,6 +276,7 @@ namespace t2f::dsp
             for (auto& b : bands) { for (auto& c : b.f) c.reset(); for (auto& c : b.det) c.reset(); b.env.set (sr, 5.0f, 120.0f); b.ref.set (sr, 300.0f, 1500.0f); b.applied = 0.0f; }
             full.set (sr, 300.0f, 1500.0f);
             counter = 0;
+            applySmooth = 1.0f - timeCoef (sr / 32.0, 2.3f);   // même rapidité qu'avant à 48 kHz, identique en 44,1 / 96 kHz
         }
 
         void setParams (bool dynamic_, bool shelf3, const std::array<float, 3>& f, const std::array<float, 3>& g)
@@ -337,7 +347,7 @@ namespace t2f::dsp
                                                   : juce::jlimit (0.0f, 1.0f, (1.0f - dev) / 6.0f);
                     target = B.gain * k;
                 }
-                B.applied += 0.25f * (target - B.applied);
+                B.applied += applySmooth * (target - B.applied);
                 for (auto& f : B.f)
                 {
                     Biquad t;
@@ -353,6 +363,7 @@ namespace t2f::dsp
         double sr = 48000.0;
         bool dynamic = true, shelf = true;
         float fullLevel = 0.0f;
+        float applySmooth = 0.25f;
         unsigned counter = 0;
     };
 
@@ -365,7 +376,7 @@ namespace t2f::dsp
         {
             sr = sampleRate;
             for (auto& c : ch) { c.shelf.reset(); c.hp.reset(); c.hp2.reset(); }
-            for (auto& c : ch) { c.hp.highpass (sr, 6000.0, 0.7); c.hp2.highpass (sr, 7000.0, 0.7); }
+            for (auto& c : ch) { c.hp.highpass (sr, 6000.0, 0.7); c.hp2.highpass (sr, 7000.0, 0.7); c.sat.a = 1.0f; c.sat.b = -0.85f; c.sat.reset(); }   // tanh(u) - 0,85·u
             last = -1.0f;
         }
         void setParams (float amount01)
@@ -387,14 +398,15 @@ namespace t2f::dsp
                     if (exciter > 0.0f)
                     {
                         const float h = s.hp.process (x);
-                        x += s.hp2.process (std::tanh (h * 3.0f) / 3.0f - h * 0.85f) * exciter;
+                        // (tanh(3h)/3 - 0,85·h) en ADAA : air soyeux, sans repliement
+                        x += s.hp2.process (s.sat.process (h * 3.0f) / 3.0f) * exciter;
                     }
                     data[c][i] = x;
                 }
             }
         }
     private:
-        struct Chan { Biquad shelf, hp, hp2; };
+        struct Chan { Biquad shelf, hp, hp2; AdaaTanh sat; };
         std::array<Chan, 2> ch;
         double sr = 48000.0;
         float exciter = 0.0f, last = -1.0f;
@@ -413,6 +425,8 @@ namespace t2f::dsp
             for (auto& d : delay) d.assign ((size_t) look, 0.0f);
             minRing.assign ((size_t) win, 1.0f);
             boxRing.assign ((size_t) win, 1.0f);
+            dqVal.assign ((size_t) win + 1, 1.0f);   // file monotone (minimum glissant en O(1))
+            dqIdx.assign ((size_t) win + 1, 0);
             for (auto& h : hist) h = { 0, 0, 0 };
             reset();
         }
@@ -422,6 +436,7 @@ namespace t2f::dsp
             std::fill (minRing.begin(), minRing.end(), 1.0f);
             std::fill (boxRing.begin(), boxRing.end(), 1.0f);
             boxSum = win; dPos = rPos = 0; rel = 1.0f; recount = 0;
+            dqHead = dqSize = 0; sampleIdx = 0;
             for (auto& h : hist) h = { 0, 0, 0 };
         }
         int getLatency() const noexcept { return softOnly ? 0 : look; }
@@ -469,9 +484,17 @@ namespace t2f::dsp
                     peak = std::max (peak, interPeak (hist[(size_t) c], x));
                 }
                 const float target = peak > ceil ? ceil / peak : 1.0f;
-                minRing[(size_t) rPos] = target;
-                float mn = 1.0f;
-                for (float v : minRing) mn = std::min (mn, v);
+                // minimum des « win » dernières valeurs : file monotone (O(1) amorti, même résultat qu'un parcours complet ;
+                // les cases pas encore remplies valaient 1, et target <= 1, donc le minimum est identique)
+                {
+                    const int cap = win + 1;
+                    while (dqSize > 0 && dqVal[(size_t) ((dqHead + dqSize - 1) % cap)] >= target) --dqSize;
+                    const int at = (dqHead + dqSize) % cap;
+                    dqVal[(size_t) at] = target; dqIdx[(size_t) at] = sampleIdx; ++dqSize;
+                    while (dqIdx[(size_t) dqHead] <= sampleIdx - win) { dqHead = (dqHead + 1) % cap; --dqSize; }
+                    ++sampleIdx;
+                }
+                const float mn = dqVal[(size_t) dqHead];
                 boxSum += (double) mn - (double) boxRing[(size_t) rPos];
                 boxRing[(size_t) rPos] = mn;
                 if (++recount >= 8192) { recount = 0; boxSum = 0; for (float v : boxRing) boxSum += v; }
@@ -514,7 +537,10 @@ namespace t2f::dsp
         int look = 72, win = 73, dPos = 0, rPos = 0, recount = 0;
         std::array<std::vector<float>, 2> delay;
         std::array<std::array<float, 3>, 2> hist {};
-        std::vector<float> minRing, boxRing;
+        std::vector<float> minRing, boxRing, dqVal;
+        std::vector<long long> dqIdx;
+        int dqHead = 0, dqSize = 0;
+        long long sampleIdx = 0;
         double boxSum = 0;
         float rel = 1.0f, relCoef = 0.999f, ceil = 1.0f, drive = 1.0f;
         bool softOnly = false;

@@ -224,7 +224,9 @@ namespace t2f::dsp
         {
             sr = sampleRate;
             for (int k = 0; k < 8; ++k) fdn[(size_t) k].prepare ((int) (sr * 0.2));
-            pre.prepare ((int) (sr * 0.05));
+            pre.prepare ((int) (sr * 0.08));
+            preDelaySm.reset (sr, 0.08);   // 80 ms : le pré-délai glisse sans clic
+            preDelaySm.setCurrentAndTargetValue (0.032f);
             for (auto& a : diff) a.prepare ((int) (sr * 0.02));
             for (auto& d : dly) d.prepare ((int) (sr * 2.1));
             for (auto& f : damp) f = 0.0f;
@@ -250,6 +252,7 @@ namespace t2f::dsp
             dlySm.setTargetValue (0.7f * std::sqrt (juce::jlimit (0.0f, 1.0f, delay01)));
             widthSm.setTargetValue (0.2f + 1.4f * width01);
             size = size01;
+            preDelaySm.setTargetValue (0.020f + 0.035f * juce::jlimit (0.0f, 1.0f, size01));   // 20 ms (pièce serrée) → 55 ms (grande réverb)
             const float t60 = 0.45f + 1.8f * size01;   // plaque studio : enveloppe la voix sans la brouiller
             const float scale = 0.65f + 0.9f * size01;
             static constexpr float ms[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.3f, 67.9f, 73.7f };
@@ -279,7 +282,7 @@ namespace t2f::dsp
 
                 // ---- réverbération
                 pre.push (in);
-                float x = pre.tap ((int) (0.032 * sr));   // pré-délai : les attaques des mots restent nettes
+                float x = pre.tapCubic (preDelaySm.getNextValue() * (float) sr);   // pré-délai adapté à la taille : les attaques restent nettes
                 for (int a = 0; a < 4; ++a)
                 {
                     static constexpr float apMs[4] = { 4.7f, 3.6f, 12.7f, 9.3f };
@@ -335,6 +338,7 @@ namespace t2f::dsp
         }
 
     private:
+        juce::SmoothedValue<float> preDelaySm;
         void tailFeed (float* const* data, int numCh, int n) noexcept
         {
             for (int i = 0; i < n; ++i)

@@ -103,7 +103,9 @@ namespace t2f::dsp
                 curRead = oRead;
                 // le traitement ne s'applique qu'aux parties chantées qui ont besoin d'être corrigées :
                 // consonnes, souffles et notes déjà justes restent 100 % d'origine (pas de grésillement)
-                const float need = (formantOn || voiced) ? 1.0f : 0.0f;
+                // consonnes (« s », « t », « k », souffles) : jamais dans le moteur PSOLA à période fixe, même avec le
+                // formant actif (il y ajouterait un léger bourdonnement) ; à peine 10 % pour garder la couleur du formant
+                const float need = voiced ? 1.0f : (formantOn ? 0.1f : 0.0f);
                 voiceMix = need + voiceMixCoef * (voiceMix - need);
                 const float act = activeSm.getNextValue();
                 if (act > 0.0f || activeSm.isSmoothing())
@@ -309,6 +311,19 @@ namespace t2f::dsp
                 if (std::abs (anaMark - s) > 2.0 * T) anaMark = s;
                 while (anaMark + 0.5 * T < s) anaMark += T;
                 while (anaMark - 0.5 * T > s) anaMark -= T;
+                // calage sur le pic glottique : la fenêtre se centre sur l'impulsion réelle (± 1/4 de période),
+                // sinon la note tenue prend un léger voile / phasing ; un grand écart n'est rattrapé qu'à moitié (douceur)
+                const long long c0 = (long long) std::floor (anaMark - 0.25 * T), c1 = (long long) std::ceil (anaMark + 0.25 * T);
+                long long best = (long long) std::llround (anaMark);
+                float bestV = -1.0e30f;
+                for (long long k = c0; k <= c1; ++k)
+                {
+                    float v = 0.0f;
+                    for (int c = 0; c < numCh; ++c) v += ch[(size_t) c].in[(size_t) (k & mask)];
+                    if (v > bestV) { bestV = v; best = k; }
+                }
+                const double delta = (double) best - anaMark;
+                anaMark += std::abs (delta) > 0.15 * T ? 0.5 * delta : delta;
             }
             else anaMark = s;
 

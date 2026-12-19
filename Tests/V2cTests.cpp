@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <set>
 #include "../Source/PluginProcessor.h"
+#include "../Source/dsp/Dynamics.h"
 
 namespace
 {
@@ -279,6 +280,58 @@ int v2cTests()
             if (name.startsWith ("Live Record")) liveLat = p->getLatencySamples();
         }
         check (found == 8 && ok && liveLat == 0, juce::String::formatted ("8 presets d'usine : %d trouvés, son propre, Live Record latence %d", found, liveLat));
+    }
+    // 8) limiteur : la file monotone donne exactement le même son que l'ancien parcours complet de la fenêtre
+    {
+        t2f::dsp::TruePeakLimiter lim; lim.prepare (sr); lim.setParams (-1.0f, 80.0f, 12.0f);
+        // référence : l'ancien algorithme (minimum par parcours complet)
+        const int look = std::max (2, (int) std::round (sr * 0.004)), win = look + 1;
+        std::vector<float> minRing ((size_t) win, 1.0f), boxRing ((size_t) win, 1.0f);
+        std::array<std::vector<float>, 2> delay { std::vector<float> ((size_t) look, 0.0f), std::vector<float> ((size_t) look, 0.0f) };
+        std::array<std::array<float, 3>, 2> hist {};
+        double boxSum = win; int dPos = 0, rPos = 0, recount = 0; float rel = 1.0f;
+        const float ceil = t2f::dsp::dbToGain (-1.0f) * 0.995f, drive = t2f::dsp::dbToGain (12.0f), relCoef = t2f::dsp::timeCoef (sr, 80.0f);
+        auto interPeak = [] (std::array<float, 3>& h, float x)
+        {
+            const float p0 = h[0], p1 = h[1], p2 = h[2], p3 = x; h[0] = p1; h[1] = p2; h[2] = p3;
+            float m = std::max (std::abs (p2), std::abs (p3));
+            for (float t : { 0.25f, 0.5f, 0.75f })
+            {
+                const float v = 0.5f * ((2.0f * p1) + (-p0 + p2) * t + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t * t + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t * t * t);
+                m = std::max (m, std::abs (v));
+            }
+            return m;
+        };
+        juce::AudioBuffer<float> a (v), b (v);
+        float maxD = 0.0f;
+        for (int off = 0; off < a.getNumSamples(); off += block)
+        {
+            const int len = std::min (block, a.getNumSamples() - off);
+            float* d2[2] { a.getWritePointer (0, off), a.getWritePointer (1, off) };
+            lim.process (d2, 2, len);
+            for (int i = 0; i < len; ++i)
+            {
+                float peak = 0.0f; float x[2];
+                for (int c = 0; c < 2; ++c) { x[c] = b.getSample (c, off + i) * drive; peak = std::max (peak, interPeak (hist[(size_t) c], x[c])); }
+                const float target = peak > ceil ? ceil / peak : 1.0f;
+                minRing[(size_t) rPos] = target;
+                float mn = 1.0f; for (float q : minRing) mn = std::min (mn, q);
+                boxSum += (double) mn - (double) boxRing[(size_t) rPos]; boxRing[(size_t) rPos] = mn;
+                if (++recount >= 8192) { recount = 0; boxSum = 0; for (float q : boxRing) boxSum += q; }
+                rPos = (rPos + 1) % win;
+                const float avg = (float) (boxSum / win);
+                rel = avg < rel ? avg : avg + (rel - avg) * relCoef;
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto& dl = delay[(size_t) c];
+                    const float y = dl[(size_t) dPos]; dl[(size_t) dPos] = x[c];
+                    b.setSample (c, off + i, juce::jlimit (-ceil, ceil, y * rel));
+                }
+                dPos = (dPos + 1) % look;
+            }
+        }
+        maxD = maxDiff (a, b);
+        check (maxD == 0.0f, juce::String::formatted ("Limiteur (file monotone) : identique à l'ancien calcul (écart max %.1e)", maxD));
     }
     return fails;
 }

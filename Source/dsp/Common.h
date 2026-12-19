@@ -17,6 +17,38 @@ namespace t2f::dsp
     inline float powToDb  (float p, float floorDb = -120.0f)   { return p > 1.0e-12f ? 10.0f * std::log10 (p) : floorDb; }
 
     // Coefficient de lissage d'un filtre à un pôle (constante de temps en ms)
+    // interpolation cubique Catmull-Rom (4 points) : y1 → y2, f dans [0, 1[
+    inline float catmullRom (float y0, float y1, float y2, float y3, float f) noexcept
+    {
+        const float c1 = 0.5f * (y2 - y0);
+        const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+        const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        return ((c3 * f + c2) * f + c1) * f + y1;
+    }
+
+    // Saturation g(u) = a·tanh(u) + b·u en ADAA du 1er ordre (anti-repliement sans latence ajoutée) :
+    // y = (G(u) - G(u-1)) / (u - u-1), G = primitive ; ln(cosh) remplacé par |u| - ln 2 au-delà de 15 (pas de débordement)
+    struct AdaaTanh
+    {
+        float a = 1.0f, b = 0.0f;
+        float prev = 0.0f, Gprev = 0.0f;
+        void reset() noexcept { prev = 0.0f; Gprev = 0.0f; }
+        float g (float u) const noexcept { return a * std::tanh (u) + b * u; }
+        float G (float u) const noexcept
+        {
+            const float au = std::abs (u);
+            const float lc = au > 15.0f ? au - 0.69314718f : std::log (std::cosh (u));
+            return a * lc + 0.5f * b * u * u;
+        }
+        float process (float u) noexcept
+        {
+            const float Gu = G (u), d = u - prev;
+            const float y = std::abs (d) > 1.0e-5f ? (Gu - Gprev) / d : g (0.5f * (u + prev));
+            prev = u; Gprev = Gu;
+            return y;
+        }
+    };
+
     inline float timeCoef (double sr, float ms)
     {
         return ms <= 0.0f ? 0.0f : (float) std::exp (-1.0 / (ms * 0.001 * sr));

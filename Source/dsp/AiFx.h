@@ -263,8 +263,18 @@ namespace t2f::dsp
                 const float fr = (float) (pos - (double) ip);
                 auto rd = [&] (int c, long long k) { return outR[(size_t) c][(size_t) (((k % osz) + osz) % osz)]; };
                 const float amp = speed > 0.04 ? 1.0f : (float) (speed / 0.04);
-                float sl = (rd (0, ip) + fr * (rd (0, ip + 1) - rd (0, ip))) * amp;
-                float sr2 = (rd (1, ip) + fr * (rd (1, ip + 1) - rd (1, ip))) * amp;
+                // cubique (Catmull-Rom) : aigus propres pendant le ralenti ; linéaire tout près de l'écriture
+                float sl, sr2;
+                if (ip + 2 <= o)
+                {
+                    sl  = catmullRom (rd (0, ip - 1), rd (0, ip), rd (0, ip + 1), rd (0, ip + 2), fr) * amp;
+                    sr2 = catmullRom (rd (1, ip - 1), rd (1, ip), rd (1, ip + 1), rd (1, ip + 2), fr) * amp;
+                }
+                else
+                {
+                    sl  = (rd (0, ip) + fr * (rd (0, ip + 1) - rd (0, ip))) * amp;
+                    sr2 = (rd (1, ip) + fr * (rd (1, ip + 1) - rd (1, ip))) * amp;
+                }
                 if (ip >= o) { sl = outR[0][w] * amp; sr2 = outR[1][w] * amp; }
                 yl += st.tsMix * (sl - yl); yr += st.tsMix * (sr2 - yr);   // MIX : 100 % = arrêt complet
             }
