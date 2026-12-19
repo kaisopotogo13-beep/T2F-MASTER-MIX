@@ -13,15 +13,15 @@ namespace t2f
     // =========================================================================
     struct FxBlock
     {
-        int type = 0;           // 0 backverb, 1 reverse, 2 écho, 3 stutter, 4 radio, 5 tape stop, 6 auto-pan, 7 refrain
+        int type = 0;           // 0 backverb, 1 reverse, 2 écho, 3 stutter, 4 radio, 5 tape stop, 6 auto-pan, 7 refrain, 8 demon
         double a = 0.0, b = 0.0; // début / fin en noires (ppq)
     };
 
     class FxTrack
     {
     public:
-        static constexpr int numTypes = 8, maxBlocks = 512;   // + 5 tape stop, 6 auto-pan, 7 refrain
-        static constexpr int envPerQn = 4, envSize = envPerQn * 4 * 2000;   // une case par double-croche, 2000 mesures
+        static constexpr int numTypes = 9, maxBlocks = 512;   // + 5 tape stop, 6 auto-pan, 7 refrain, 8 demon
+        static constexpr int envPerQn = 32, envSize = envPerQn * 4 * 1500;   // 32 points par temps (haute définition), 1500 mesures
 
         // ---- interface (fil de l'interface)
         std::vector<FxBlock> blocks() const
@@ -51,6 +51,16 @@ namespace t2f
                 c.setProperty ("type", x.type, nullptr); c.setProperty ("a", x.a, nullptr); c.setProperty ("b", x.b, nullptr);
                 t.appendChild (c, nullptr);
             }
+            // forme d'onde enregistrée (pour la retrouver à la réouverture du projet)
+            int last = -1;
+            for (int i = envSize - 1; i >= 0; --i) if (env[(size_t) i].load (std::memory_order_relaxed) != 0) { last = i; break; }
+            if (last >= 0)
+            {
+                juce::MemoryBlock mb ((size_t) last + 1);
+                auto* d = static_cast<uint8_t*> (mb.getData());
+                for (int i = 0; i <= last; ++i) d[i] = env[(size_t) i].load (std::memory_order_relaxed);
+                t.setProperty ("wave", mb.toBase64Encoding(), nullptr);
+            }
             return t;
         }
         void fromTree (const juce::ValueTree& t)
@@ -63,6 +73,23 @@ namespace t2f
                     v.push_back ({ (int) c.getProperty ("type", 0), (double) c.getProperty ("a", 0.0), (double) c.getProperty ("b", 0.0) });
                 }
             setBlocks (std::move (v));
+            for (auto& e : env) e.store (0, std::memory_order_relaxed);
+            if (t.isValid() && t.hasProperty ("wave"))
+            {
+                juce::MemoryBlock mb;
+                if (mb.fromBase64Encoding (t.getProperty ("wave").toString()))
+                {
+                    auto* d = static_cast<const uint8_t*> (mb.getData());
+                    for (int i = 0; i < (int) std::min ((size_t) envSize, mb.getSize()); ++i) env[(size_t) i].store (d[i], std::memory_order_relaxed);
+                }
+            }
+        }
+        void clearWave() { for (auto& e : env) e.store (0, std::memory_order_relaxed); }
+        // dernière position enregistrée (en noires)
+        double waveEndQn() const
+        {
+            for (int i = envSize - 1; i >= 0; --i) if (env[(size_t) i].load (std::memory_order_relaxed) != 0) return (double) (i + 1) / envPerQn;
+            return 0.0;
         }
 
         // ---- audio (temps réel, jamais bloquant)
@@ -86,7 +113,7 @@ namespace t2f
             const juce::SpinLock::ScopedTryLockType tl (lock);
             if (! tl.isLocked()) return lastHasAi;
             bool h = false;
-            for (int i = 0; i < count && ! h; ++i) h = arr[(size_t) i].type != 4 && arr[(size_t) i].type != 7;   // tout sauf la radio passe par l'AI FX
+            for (int i = 0; i < count && ! h; ++i) { const int ty = arr[(size_t) i].type; h = ty != 4 && ty != 7 && ty != 8; }   // radio, refrain, demon : sans AI FX   // tout sauf la radio passe par l'AI FX
             lastHasAi = h;
             return h;
         }
@@ -97,6 +124,20 @@ namespace t2f
             if (i < 0 || i >= envSize) return;
             const auto v = (uint8_t) juce::jlimit (0, 255, (int) std::round (std::sqrt (std::min (1.0f, peak)) * 255.0f));
             if (v > env[(size_t) i].load (std::memory_order_relaxed)) env[(size_t) i].store (v, std::memory_order_relaxed);
+        }
+        // tout un bloc audio : une valeur de crête par case (32 par temps)
+        void recordBlock (double ppqStart, double qnPerSample, const float* l, const float* r, int n) noexcept
+        {
+            if (qnPerSample <= 0.0) return;
+            int bin = (int) std::floor (ppqStart * envPerQn);
+            float pk = 0.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                const int b = (int) std::floor ((ppqStart + i * qnPerSample) * envPerQn);
+                if (b != bin) { recordLevel ((bin + 0.5) / envPerQn, pk); bin = b; pk = 0.0f; }
+                pk = std::max (pk, std::max (std::abs (l[i]), r != nullptr ? std::abs (r[i]) : 0.0f));
+            }
+            recordLevel ((bin + 0.5) / envPerQn, pk);
         }
         float levelAt (int i) const noexcept { return i >= 0 && i < envSize ? env[(size_t) i].load (std::memory_order_relaxed) / 255.0f : 0.0f; }
 

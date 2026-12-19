@@ -44,6 +44,9 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pBypFinal, pid::bypFinal); bind (pCompMix, pid::compMix);
     bind (pRefTrig, pid::refTrig); bind (pRefSpread, pid::refSpread); bind (pRefReverb, pid::refReverb);
     bind (pRefWidth, pid::refWidth); bind (pRefAir, pid::refAir); bind (pRefDrive, pid::refDrive);
+    bind (pEnEcho, pid::enEcho); bind (pEnBlue, pid::enBlue); bind (pEnStutter, pid::enStutter); bind (pEnTape, pid::enTape);
+    bind (pEnDemon, pid::enDemon); bind (pEnRadio, pid::enRadio); bind (pTsMix, pid::tsMix); bind (pStGrid, pid::stGrid); bind (pStPattern, pid::stPattern);
+    bind (pDemonTrig, pid::demonTrig); bind (pDemonPitch, pid::demonPitch); bind (pDemonMix, pid::demonMix); bind (pDemonDrive, pid::demonDrive);
     bind (pTsTrig, pid::tsTrig); bind (pTsLen, pid::tsLen); bind (pTsCurve, pid::tsCurve);
     bind (pPanOn, pid::panOn); bind (pPanTrig, pid::panTrig); bind (pPanDiv, pid::panDiv); bind (pPanDepth, pid::panDepth);
     bind (pTuneKey, pid::tuneKey); bind (pTuneType, pid::tuneType); bind (pRetune, pid::tuneRetune); bind (pHuman, pid::tuneHumanize); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
@@ -98,6 +101,7 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     space.prepare (sr, maxBlock);
     aifx.prepare (sr, maxBlock);
     radio.prepare (sr);
+    demon.prepare (sr);
     limiter.prepare (sr);
     inLoud.prepare (sr); preLoud.prepare (sr); outLoud.prepare (sr);
     inAnalyzer.prepare (sr); outAnalyzer.prepare (sr);
@@ -163,25 +167,29 @@ void T2FMasterMixProcessor::readParameters()
     space.setParams (clamp01 ((pRevMix.get() + rf * pRefReverb.get()) * 0.01f), pSize.get() * 0.01f, pDelay.get() * 0.01f,
                      clamp01 ((pWidth.get() + rf * pRefWidth.get()) * 0.01f));
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
-    radio.setParams (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f || (trackBitsAi & 16) != 0, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
+    // LED des cartes : un effet éteint ne joue ni ses blocs peints ni ses déclencheurs
+    const int en = fxEnableMask();
+    demon.setParams ((en & 256) != 0 && (pDemonTrig.get() > 0.5f || (trackBitsAi & 256) != 0), pDemonPitch.get(), pDemonMix.get() * 0.01f, pDemonDrive.get() * 0.01f);
+    radio.setParams ((en & 16) != 0 && (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f || (trackBitsAi & 16) != 0), (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
     {
         t2f::dsp::AiFx::Settings a;
         a.on = pAiOn.get() > 0.5f; a.amount = pAiAmt.get() * 0.01f; a.rate = (int) pAiRate.get();
         if (! a.on && fxTrack.hasAiBlocks()) { a.on = true; a.rate = 4; }   // AI FX coupé : seulement les blocs de la PISTE FX
-        a.bvOn = pBvOn.get() > 0.5f; a.bvMode = (int) pBvMode.get(); a.bvLen = (int) pBvLen.get();
+        a.bvOn = pBvOn.get() > 0.5f && pEnBlue.get() > 0.5f; a.bvMode = (int) pBvMode.get(); a.bvLen = (int) pBvLen.get();
         a.bvDecay = pBvDecay.get() * 0.01f; a.bvTone = pBvTone.get() * 0.01f; a.bvLevel = pBvLevel.get() * 0.01f;
-        a.rvOn = pRvOn.get() > 0.5f; a.rvMode = (int) pRvMode.get(); a.rvLen = (int) pRvLen.get(); a.rvPos = (int) pRvPos.get();
+        a.rvOn = pRvOn.get() > 0.5f && pEnBlue.get() > 0.5f; a.rvMode = (int) pRvMode.get(); a.rvLen = (int) pRvLen.get(); a.rvPos = (int) pRvPos.get();
         a.rvVerb = pRvVerb.get() * 0.01f; a.rvLevel = pRvLevel.get() * 0.01f;
-        a.ecOn = pEcOn.get() > 0.5f; a.ecMode = (int) pEcMode.get(); a.ecStyle = (int) pEcStyle.get(); a.ecSync = pEcSync.get() > 0.5f;
+        a.ecOn = pEcOn.get() > 0.5f && pEnEcho.get() > 0.5f; a.ecMode = (int) pEcMode.get(); a.ecStyle = (int) pEcStyle.get(); a.ecSync = pEcSync.get() > 0.5f;
         a.ecDiv = (int) pEcDiv.get(); a.ecMs = pEcMs.get(); a.ecFb = pEcFb.get() * 0.01f; a.ecLevel = pEcLevel.get() * 0.01f;
         a.ecPing = pEcPing.get() > 0.5f; a.ecLow = pEcLow.get(); a.ecHigh = pEcHigh.get(); a.ecDuck = pEcDuck.get() > 0.5f;
-        a.stOn = pStOn.get() > 0.5f; a.stTarget = (int) pStTarget.get(); a.stDiv = (int) pStDiv.get();
+        a.stOn = pStOn.get() > 0.5f && pEnStutter.get() > 0.5f; a.stTarget = (int) pStTarget.get(); a.stDiv = (int) pStDiv.get();
         a.stRepeats = juce::roundToInt (pStRep.get()); a.stFb = pStFb.get() * 0.01f; a.stFx = (int) pStFx.get(); a.stLevel = pStLevel.get() * 0.01f;
-        a.tsLen = (int) pTsLen.get(); a.tsCurve = pTsCurve.get() * 0.01f;
+        a.tsLen = (int) pTsLen.get(); a.tsCurve = pTsCurve.get() * 0.01f; a.tsMix = pTsMix.get() * 0.01f;
+        a.stGrid = (int) pStGrid.get(); a.stPattern = juce::roundToInt (pStPattern.get());
         a.panOn = pPanOn.get() > 0.5f; a.panDiv = (int) pPanDiv.get(); a.panDepth = pPanDepth.get() * 0.01f;
         aifx.setSettings (a);
-        aifx.setTriggers ((pBvTrig.get() > 0.5f ? 1 : 0) | (pRvTrig.get() > 0.5f ? 2 : 0) | (pEcTrig.get() > 0.5f ? 4 : 0) | (pStTrig.get() > 0.5f ? 8 : 0)
-                          | (pTsTrig.get() > 0.5f ? 32 : 0) | (pPanTrig.get() > 0.5f ? 64 : 0) | (trackBitsAi & (15 | 32 | 64)));
+        aifx.setTriggers (((pBvTrig.get() > 0.5f ? 1 : 0) | (pRvTrig.get() > 0.5f ? 2 : 0) | (pEcTrig.get() > 0.5f ? 4 : 0) | (pStTrig.get() > 0.5f ? 8 : 0)
+                          | (pTsTrig.get() > 0.5f ? 32 : 0) | (pPanTrig.get() > 0.5f ? 64 : 0) | (trackBitsAi & (15 | 32 | 64))) & en);
     }
     // essai terminé sans licence : le son passe sans traitement
     bypassSm.setTargetValue ((pBypass.get() > 0.5f || ! t2f::License::get().canProcess()) ? 1.0f : 0.0f);
@@ -287,7 +295,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         }
         for (int c = 0; c < 2; ++c) meters.inPeak[c].store (std::max (meters.inPeak[c].load(), pk[nch > 1 ? c : 0]));
         inLoud.process (L, R, n);
-        if (hostPlaying) fxTrack.recordLevel (ppqNow, std::max (pk[0], pk[1]));
+        if (hostPlaying) fxTrack.recordBlock (ppqNow, fxTrack.bpm.load() / 60.0 / sr, L, R, n);
         inScope.push (L, R, n);
         meters.inLufs.store (inLoud.shortTerm);
         inAnalyzer.process (L, R, n, pitch.detectedHz);
@@ -337,12 +345,13 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         float* sd = aiSide.getWritePointer (0);
         for (int i = 0; i < n; ++i) sd[i] = nch > 1 ? 0.5f * (data[0][i] + data[1][i]) : data[0][i];
     }
-    // ---- D. ESPACE : doubleur + réverb / délai, puis radio
+    // ---- D. ESPACE : doubleur → effets insérés (DEMON, RADIO) → réverb / délai
     gbSpace.capture (data, nch, n);
     doubler.process (data, nch, n);
+    demon.process (data, nch, n);
+    radio.process (data, nch, n);
     space.process (data, nch, n);
     gbSpace.mix (data, nch, n, 0, pBypSpace.get() > 0.5f);
-    radio.process (data, nch, n);
 
     // ---- AUTO-GAIN : même loudness qu'en entrée (avant le limiteur)
     preLoud.process (L, R, n);
@@ -504,4 +513,17 @@ juce::AudioProcessorEditor* T2FMasterMixProcessor::createEditor()
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new T2FMasterMixProcessor();
+}
+
+// LED des cartes de l'éditeur peint → masque des effets autorisés (bits de la piste FX)
+int T2FMasterMixProcessor::fxEnableMask() const noexcept
+{
+    int m = 64 | 128;   // auto-pan et refrain : toujours actifs
+    if (pEnBlue.get() > 0.5f)    m |= 1 | 2;
+    if (pEnEcho.get() > 0.5f)    m |= 4;
+    if (pEnStutter.get() > 0.5f) m |= 8;
+    if (pEnRadio.get() > 0.5f)   m |= 16;
+    if (pEnTape.get() > 0.5f)    m |= 32;
+    if (pEnDemon.get() > 0.5f)   m |= 256;
+    return m;
 }

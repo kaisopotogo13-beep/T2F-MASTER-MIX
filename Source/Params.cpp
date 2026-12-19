@@ -167,6 +167,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     F (pid::refWidth,    "Refrain + Space Width", pct, 25.0f, fmtPct);
     F (pid::refAir,      "Refrain + Air & Shine", pct, 20.0f, fmtPct);
     F (pid::refDrive,    "Refrain + Saturation", pct, 15.0f, fmtPct);
+    B (pid::enEcho,      juce::String::fromUTF8 ("Écho actif"), true);
+    B (pid::enBlue,      "Reverse / Backverb actif", true);
+    B (pid::enStutter,   "Stutter actif", true);
+    B (pid::enTape,      "Tape Stop actif", true);
+    B (pid::enDemon,     "Demon actif", true);
+    B (pid::enRadio,     "Radio actif", true);
+    F (pid::tsMix,       "Tape Stop Mix", pct, 100.0f, fmtPct);
+    C (pid::stGrid,      "Stutter Grille", stGrids(), 2);
+    F (pid::stPattern,   "Stutter Motif", juce::NormalisableRange<float> (0.0f, 255.0f, 1.0f), 255.0f,
+       [] (float v, int) { juce::String s; for (int k = 0; k < 8; ++k) s << ((((int) v >> k) & 1) ? "x" : "-"); return s; });
+    B (pid::demonTrig,   juce::String::fromUTF8 ("Demon Déclencher"), false);
+    F (pid::demonPitch,  "Demon Hauteur", juce::NormalisableRange<float> (-24.0f, 0.0f, 1.0f), -12.0f,
+       [] (float v, int) { return juce::String (juce::roundToInt (v)) + " st"; });
+    F (pid::demonMix,    "Demon Mix", pct, 100.0f, fmtPct);
+    F (pid::demonDrive,  "Demon Saturation", pct, 30.0f, fmtPct);
     B (pid::radioOn,     "Radio", false);
     B (pid::radioTrig,   juce::String::fromUTF8 ("Radio Déclencher"), false);
     C (pid::radioType,   "Radio Type", radioTypes(), 0);

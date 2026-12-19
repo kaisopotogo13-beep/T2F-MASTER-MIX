@@ -32,6 +32,8 @@ namespace t2f::dsp
             // v2.0 : tape stop (zones posées à la main) et auto-pan rythmique (fins de phrases + zones)
             int tsLen = 1; float tsCurve = 0.5f;
             bool panOn = false; int panDiv = 1; float panDepth = 0.7f;
+            int stGrid = 2, stPattern = 255;   // grille du stutter peint
+            float tsMix = 1.0f;
         };
 
         static constexpr double lookSec = 2.0;     // regard en avance
@@ -249,13 +251,14 @@ namespace t2f::dsp
                 const float fr = (float) (pos - (double) ip);
                 auto rd = [&] (int c, long long k) { return outR[(size_t) c][(size_t) (((k % osz) + osz) % osz)]; };
                 const float amp = speed > 0.04 ? 1.0f : (float) (speed / 0.04);
-                yl = (rd (0, ip) + fr * (rd (0, ip + 1) - rd (0, ip))) * amp;
-                yr = (rd (1, ip) + fr * (rd (1, ip + 1) - rd (1, ip))) * amp;
-                if (ip >= o) { yl = outR[0][w] * amp; yr = outR[1][w] * amp; }
+                float sl = (rd (0, ip) + fr * (rd (0, ip + 1) - rd (0, ip))) * amp;
+                float sr2 = (rd (1, ip) + fr * (rd (1, ip + 1) - rd (1, ip))) * amp;
+                if (ip >= o) { sl = outR[0][w] * amp; sr2 = outR[1][w] * amp; }
+                yl += st.tsMix * (sl - yl); yr += st.tsMix * (sr2 - yr);   // MIX : 100 % = arrêt complet
             }
             else if (tsFadeIn > 0)
             {
-                const float g = 1.0f - (float) tsFadeIn / (float) std::max (16, (int) (sr * 0.008));
+                const float g = 1.0f - st.tsMix * (float) tsFadeIn / (float) std::max (16, (int) (sr * 0.008));
                 yl *= g; yr *= g; --tsFadeIn;
             }
 
@@ -281,6 +284,7 @@ namespace t2f::dsp
             const int cur = st.on ? armNow : 0;
             const int rise = cur & ~armPrev, fall = armPrev & ~cur;
             for (int k = 0; k < 4; ++k) if (rise & (1 << k)) { armStart[(size_t) k] = t; armDone &= ~(1 << k); }
+            if (rise & 8) { stZone0 = t; stStep0 = 0; }
             if ((rise & 1) && ! bvJob.active)
             {
                 long long s0 = t;
@@ -293,10 +297,22 @@ namespace t2f::dsp
                 const bool tooLong = (cur & bit) && ! (armDone & bit) && (double) (t - armStart[(size_t) k]) >= zoneMax * sr;
                 if (((fall & bit) && ! (armDone & bit)) || tooLong)
                 {
-                    armDone |= bit;
-                    const long long a = armStart[(size_t) k], b = t;
-                    if (b - a > (long long) (0.03 * sr) && a > t - L + 64)
-                    { if (k == 1) manualReverse (a, b); else manualStutter (a, b); }
+                    const long long a = armStart[(size_t) k];
+                    if (k == 3)
+                    {
+                        // stutter : traité par morceaux calés sur la grille, la zone peut être aussi longue qu'on veut
+                        const int len = stGridLen();
+                        const long long b = (fall & bit) ? t : a + std::max (1LL, (t - a) / len) * len;
+                        if (b - a > (long long) (0.03 * sr) && a > t - L + 64) manualStutter (a, b);
+                        if (fall & bit) armDone |= bit;
+                        else armStart[(size_t) k] = b;   // la suite de la zone continuera le motif
+                    }
+                    else
+                    {
+                        armDone |= bit;
+                        const long long b = t;
+                        if (b - a > (long long) (0.03 * sr) && a > t - L + 64) manualReverse (a, b);
+                    }
                 }
             }
             if (manualBv >= 0 && t >= manualBvAt && ! bvJob.active)
@@ -343,12 +359,24 @@ namespace t2f::dsp
             addMark (1, dest, dest + total);
         }
 
+        int stGridLen() const noexcept
+        {
+            static constexpr double gridBeats[4] { 1.0, 0.5, 0.25, 0.125 };
+            return std::max (16, (int) (beatSec() * gridBeats[juce::jlimit (0, 3, st.stGrid)] * sr));
+        }
+        long long stZone0 = 0; int stStep0 = 0;
         void manualStutter (long long a, long long b) noexcept
         {
-            const int len = std::max (16, std::min ((int) (b - a), stSlice()));
+            // grille du stutter : division (1/4 … 1/32) et motif de 8 pas (pas éteint = silence)
+            const int len = std::max (16, std::min ((int) (b - a), stGridLen()));
             const int reps = std::max (1, (int) ((b - a) / len));
-            muteDry (a, a + (long long) reps * len);
-            renderStutter (a, len, a, false, reps, true);
+            muteDry (a, b);
+            // le motif continue d'un morceau à l'autre ; la tranche répétée reste le début de la zone
+            const int rot = stStep0 % 8;
+            const int pat = st.stPattern & 255;
+            const int rotated = ((pat >> rot) | (pat << (8 - rot))) & 255;
+            renderStutter (stZone0 > 0 ? stZone0 : a, len, a, false, reps, true, rotated);
+            stStep0 += reps;
         }
 
         // historique des déclencheurs (un pas toutes les 5 ms, ~5 s)
@@ -606,7 +634,7 @@ namespace t2f::dsp
 
         // Stutter : la tranche [a, a+len) répétée ; avant (premier mot, finit à « anchor »)
         // ou après (dernier mot, commence à « anchor »)
-        void renderStutter (long long a, int len, long long anchor, bool before, int repsOverride = -1, bool flat = false) noexcept
+        void renderStutter (long long a, int len, long long anchor, bool before, int repsOverride = -1, bool flat = false, int pattern = -1) noexcept
         {
             int reps = repsOverride > 0 ? repsOverride : st.stRepeats;
             if (before) while (reps > 1 && (double) len * reps > preMax * sr) --reps;
@@ -618,7 +646,9 @@ namespace t2f::dsp
             for (int k = 0; k < reps; ++k)
             {
                 // k = 0 : répétition la plus proche du mot d'origine
-                const float g = flat ? base * (k == 0 ? 1.0f : std::max (0.35f, std::pow (st.stFb, (float) k * 0.5f))) : base * std::pow (st.stFb, (float) k);
+                if (pattern >= 0 && ! ((pattern >> (k % 8)) & 1)) continue;   // pas éteint de la grille
+                const float g = pattern >= 0 ? base * (k == 0 ? 1.0f : std::max (0.5f, std::pow (st.stFb, (float) (k % 8) * 0.25f)))
+                              : flat ? base * (k == 0 ? 1.0f : std::max (0.35f, std::pow (st.stFb, (float) k * 0.5f))) : base * std::pow (st.stFb, (float) k);
                 if (g < 0.003f) break;
                 const float prog = reps > 1 ? (float) k / (float) (reps - 1) : 0.0f;
                 float speed = 1.0f; bool rev = false; float cut = 1.0f;

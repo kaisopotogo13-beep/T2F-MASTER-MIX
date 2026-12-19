@@ -12,6 +12,7 @@
 #include "dsp/Analysis.h"
 #include "dsp/AiFx.h"
 #include "dsp/Radio.h"
+#include "dsp/Demon.h"
 #include "FxTrack.h"
 
 // Tampon circulaire sans verrou : audio -> interface (spectre)
@@ -122,7 +123,8 @@ private:
       pRvOn, pRvMode, pRvLen, pRvPos, pRvVerb, pRvLevel,
       pEcOn, pEcMode, pEcStyle, pEcSync, pEcDiv, pEcMs, pEcFb, pEcLevel, pEcPing, pEcLow, pEcHigh, pEcDuck,
       pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel,
-      pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pBypClean, pBypPitch, pBypDyn, pBypSpace, pBypFinal, pCompMix, pTuneKey, pTuneType, pRetune, pHuman, pTsTrig, pTsLen, pTsCurve, pPanOn, pPanTrig, pPanDiv, pPanDepth, pRefTrig, pRefSpread, pRefReverb, pRefWidth, pRefAir, pRefDrive, pRadioType, pRadioMix, pRadioDrive, pRadioNoise;
+      pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pBypClean, pBypPitch, pBypDyn, pBypSpace, pBypFinal, pCompMix, pTuneKey, pTuneType, pRetune, pHuman, pTsTrig, pTsLen, pTsCurve, pPanOn, pPanTrig, pPanDiv, pPanDepth, pRefTrig, pRefSpread, pRefReverb, pRefWidth, pRefAir, pRefDrive, pRadioType, pRadioMix, pRadioDrive, pRadioNoise,
+      pEnEcho, pEnBlue, pEnStutter, pEnTape, pEnDemon, pEnRadio, pTsMix, pStGrid, pStPattern, pDemonTrig, pDemonPitch, pDemonMix, pDemonDrive;
 
     double sr = 48000.0;
     double chunkPpqOffset = 0.0;   // décalage de position quand l'hôte envoie un très grand bloc
@@ -145,6 +147,8 @@ private:
     t2f::dsp::VocalSpace space;
     t2f::dsp::AiFx aifx;
     t2f::dsp::RadioFx radio;
+    t2f::dsp::DemonFx demon;
+    int fxEnableMask() const noexcept;
     t2f::dsp::TruePeakLimiter limiter;
     t2f::dsp::LoudnessMeter inLoud, preLoud, outLoud;
     t2f::dsp::VoiceAnalyzer inAnalyzer, outAnalyzer;

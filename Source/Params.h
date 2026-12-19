@@ -127,6 +127,20 @@ namespace pid
     inline constexpr auto refWidth      = "refrainWidth";
     inline constexpr auto refAir        = "refrainAir";
     inline constexpr auto refDrive      = "refrainDrive";
+    // v2.0b : cartes de l'éditeur peint (LED = effet actif), DEMON, grille du stutter
+    inline constexpr auto enEcho        = "fxEchoEnable";
+    inline constexpr auto enBlue        = "fxReverseEnable";
+    inline constexpr auto enStutter     = "fxStutterEnable";
+    inline constexpr auto enTape        = "fxTapeStopEnable";
+    inline constexpr auto enDemon       = "fxDemonEnable";
+    inline constexpr auto enRadio       = "fxRadioEnable";
+    inline constexpr auto tsMix         = "tapeStopMix";
+    inline constexpr auto stGrid        = "stutterGrid";
+    inline constexpr auto stPattern     = "stutterPattern";
+    inline constexpr auto demonTrig     = "demonTrigger";
+    inline constexpr auto demonPitch    = "demonPitch";
+    inline constexpr auto demonMix      = "demonMix";
+    inline constexpr auto demonDrive    = "demonDrive";
     inline constexpr auto radioOn       = "radioOn";
     inline constexpr auto radioTrig     = "radioTrigger";
     inline constexpr auto radioType     = "radioType";
@@ -171,6 +185,7 @@ namespace t2f
         return s;
     }
     inline juce::StringArray tsLengths()  { return { "1/4 temps", "1/2 temps", "1 temps", "2 temps", "1 mesure" }; }
+    inline juce::StringArray stGrids()    { return { "1/4", "1/8", "1/16", "1/32" }; }
     inline juce::StringArray panDivs()    { return { "1/2", "1/4", "1/8", "1/16" }; }
     inline juce::StringArray keyNames()   { return { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" }; }
     inline juce::StringArray tuneTypes()  { return { "Majeure", "Mineure", "Mineure harmonique", "Penta majeure", "Penta mineure", "Blues", "Dorien", "Phrygien", "Chromatique" }; }
