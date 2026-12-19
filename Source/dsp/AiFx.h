@@ -33,7 +33,7 @@ namespace t2f::dsp
             int tsLen = 1; float tsCurve = 0.5f;
             bool panOn = false; int panDiv = 1; float panDepth = 0.7f;
             int stGrid = 2, stPattern = 255;   // grille du stutter peint
-            float tsMix = 1.0f;
+            float tsMix = 1.0f, tsDepth = 1.0f;   // profondeur : 100 % = arrêt complet, 30 % = léger ralenti
         };
 
         static constexpr double lookSec = 2.0;     // regard en avance
@@ -251,7 +251,7 @@ namespace t2f::dsp
                 const double len = st.tsLen >= 5 ? std::max (64.0, tsZone) : std::max (64.0, beatSec() * tsBeats[juce::jlimit (0, 4, st.tsLen)] * sr);
                 const double prog = std::min (1.0, (double) (o - tsStart) / len);
                 // courbe : 0 = linéaire, 1 = freine d'un coup à la fin
-                const double speed = std::pow (1.0 - prog, 0.6 + 1.6 * st.tsCurve);
+                const double speed = 1.0 - (double) juce::jlimit (0.0f, 1.0f, st.tsDepth) * (1.0 - std::pow (1.0 - prog, 0.6 + 1.6 * st.tsCurve));
                 tsRead += speed;
                 const double pos = (double) tsStart + tsRead;
                 const long long ip = (long long) std::floor (pos);
@@ -375,6 +375,9 @@ namespace t2f::dsp
         void manualStutter (long long a, long long b) noexcept
         {
             // grille du stutter : division (1/4 … 1/32) et motif de 8 pas (pas éteint = silence)
+            // Cible « Premier mot » : la zone peinte se place AVANT le mot ; on y répète le début du mot
+            // qui arrive juste après, sur la grille (« tout, tout, tout-niqué ») ; le mot lui-même reste intact
+            if (st.stTarget != 0) { muteDry (a, b); preSt = { true, a, b, std::max (16, stGridLen()) }; return; }
             if (st.stFx == 7) { manualRoll (a, b); return; }
             if (st.stFx == 8) { manualGlitch (a, b); return; }
             const int len = std::max (16, std::min ((int) (b - a), stGridLen()));
@@ -426,6 +429,31 @@ namespace t2f::dsp
                 pos += n; ++k;
             }
             addMark (3, a, b);
+        }
+
+        struct PreStutter { bool active = false; long long a = 0, b = 0; int len = 0; } preSt;
+        void renderPreStutter() noexcept
+        {
+            const long long a = preSt.a, b = preSt.b; const int len = preSt.len;
+            const int reps = std::max (1, (int) ((b - a + len / 4) / len));
+            if (b - (long long) reps * len < t - L + 64) return;            // trop tard : déjà joué
+            const float base = 1.0f / std::max (0.3f, lvlTarget[3]);  wetType = 3;
+            const int fade = std::max (8, (int) (sr * 0.004));
+            for (int k = 0; k < reps; ++k)
+            {
+                const long long dest = b - (long long) (reps - k) * len;
+                const float g = base * (0.8f + 0.2f * (float) (k + 1) / (float) reps);   // ça monte jusqu'au mot
+                // on ne garde que la première syllabe (« tout ») : la tranche est coupée à ~55 %, en rythme
+                const int play = std::max (std::min (len, (int) (0.09 * sr)), (int) (len * 0.55f));
+                const int fo = std::max (fade, (int) (sr * 0.015));
+                for (int i = 0; i < play; ++i)
+                {
+                    const size_t q = (size_t) ((b + i) & mask);
+                    const float env = std::min (1.0f, std::min ((float) i / (float) fade, (float) (play - 1 - i) / (float) fo));
+                    addWet (dest + i, inR[0][q] * g * env, inR[1][q] * g * env);
+                }
+            }
+            addMark (3, b - (long long) reps * len, b);
         }
 
         // Glitch (CD rayé) : la voix « saute » comme un disque rayé, calée sur la grille :
@@ -489,6 +517,7 @@ namespace t2f::dsp
         {
             armHist[(size_t) ((t / hop) & (armSize - 1))] = armNow;
             manualEdges();
+            if (preSt.active && t >= preSt.b + preSt.len + 64) { preSt.active = false; renderPreStutter(); }
             const float db = powToDb (e2, -100.0f);
             speechRef = db > speechRef ? db : speechRef - 0.004f;
             speechRef = std::max (speechRef, -60.0f);

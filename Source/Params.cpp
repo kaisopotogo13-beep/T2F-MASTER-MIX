@@ -174,6 +174,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     B (pid::enDemon,     "Demon actif", true);
     B (pid::enRadio,     "Radio actif", true);
     F (pid::tsMix,       "Tape Stop Mix", pct, 100.0f, fmtPct);
+    F (pid::tsDepth,     "Tape Stop Profondeur", pct, 100.0f, fmtPct);
     C (pid::stGrid,      "Stutter Grille", stGrids(), 2);
     F (pid::stPattern,   "Stutter Motif", juce::NormalisableRange<float> (0.0f, 255.0f, 1.0f), 255.0f,
        [] (float v, int) { juce::String s; for (int k = 0; k < 8; ++k) s << ((((int) v >> k) & 1) ? "x" : "-"); return s; });

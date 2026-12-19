@@ -1065,9 +1065,10 @@ void T2FMasterMixEditor::AiFxPanel::buildInspector()
             }
             break;
         case 2:   // STUTTER
-            preset ({ { tr ("Chopped 1/16", "Hachée 1/16"), [&s] { setParamValue (s, pid::stGrid, 2); setParamValue (s, pid::stPattern, 255); } },
-                      { "Gate 1/8", [&s] { setParamValue (s, pid::stGrid, 1); setParamValue (s, pid::stPattern, 85); } },
-                      { tr ("Burst 1/32", "Rafale 1/32"), [&s] { setParamValue (s, pid::stGrid, 3); setParamValue (s, pid::stPattern, 51); } } });
+            // Afro : simple et posé (« tout, tout, tout-niqué » avant le mot) ; Trap / Drill : haché rapide
+            preset ({ { tr ("Afro (tout, tout)", "Afro (tout, tout)"), [&s] { setParamValue (s, pid::stGrid, 1); setParamValue (s, pid::stPattern, 255); setParamValue (s, pid::stTarget, 1); setParamValue (s, pid::stFx, 0); } },
+                      { tr ("Trap 1/16", "Trap 1/16"), [&s] { setParamValue (s, pid::stGrid, 2); setParamValue (s, pid::stPattern, 255); setParamValue (s, pid::stTarget, 0); } },
+                      { tr ("Drill burst 1/32", "Rafale drill 1/32"), [&s] { setParamValue (s, pid::stGrid, 3); setParamValue (s, pid::stPattern, 51); setParamValue (s, pid::stTarget, 0); } } });
             label (tr ("RHYTHM GRID (8 steps)", "GRILLE RYTHMIQUE (8 pas)"), { x0, y, w, 22 });
             y += 28;
             {
@@ -1077,6 +1078,7 @@ void T2FMasterMixEditor::AiFxPanel::buildInspector()
                 y += 72;
             }
             picker (pid::stGrid, tr ("GRID", "GRILLE"));
+            picker (pid::stTarget, tr ("TARGET", "CIBLE"));
             picker (pid::stFx, "FX");
             knobs ({ { pid::stDecay, "FEEDBACK" } });
             aiCheck (pid::stOn);
@@ -1086,7 +1088,7 @@ void T2FMasterMixEditor::AiFxPanel::buildInspector()
                       { tr ("Stop 1/2 beat", "Arrêt 1/2 temps"), [&s] { setParamValue (s, pid::tsLen, 1); setParamValue (s, pid::tsCurve, 60); } },
                       { tr ("Brake 1 beat", "Frein 1 temps"), [&s] { setParamValue (s, pid::tsLen, 2); setParamValue (s, pid::tsCurve, 30); } } });
             picker (pid::tsLen, tr ("LENGTH", "LONGUEUR"));
-            knobs ({ { pid::tsCurve, tr ("CURVE", "COURBE") } });
+            knobs ({ { pid::tsDepth, tr ("DEPTH", "PROFONDEUR") }, { pid::tsCurve, tr ("CURVE", "COURBE") } });
             label (tr ("Paint it just before a drop: the playback slows down to 0 over the block.",
                        "Peins-le juste avant un drop : la lecture ralentit jusqu'à 0 sur la durée du bloc."), { x0, y, w, 44 });
             break;

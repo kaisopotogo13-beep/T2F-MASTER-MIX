@@ -135,6 +135,7 @@ namespace pid
     inline constexpr auto enDemon       = "fxDemonEnable";
     inline constexpr auto enRadio       = "fxRadioEnable";
     inline constexpr auto tsMix         = "tapeStopMix";
+    inline constexpr auto tsDepth       = "tapeStopDepth";
     inline constexpr auto stGrid        = "stutterGrid";
     inline constexpr auto stPattern     = "stutterPattern";
     inline constexpr auto demonTrig     = "demonTrigger";

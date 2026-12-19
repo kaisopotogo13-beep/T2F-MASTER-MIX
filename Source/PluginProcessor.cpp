@@ -45,7 +45,7 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pRefTrig, pid::refTrig); bind (pRefSpread, pid::refSpread); bind (pRefReverb, pid::refReverb);
     bind (pRefWidth, pid::refWidth); bind (pRefAir, pid::refAir); bind (pRefDrive, pid::refDrive);
     bind (pEnEcho, pid::enEcho); bind (pEnBlue, pid::enBlue); bind (pEnStutter, pid::enStutter); bind (pEnTape, pid::enTape);
-    bind (pEnDemon, pid::enDemon); bind (pEnRadio, pid::enRadio); bind (pTsMix, pid::tsMix); bind (pStGrid, pid::stGrid); bind (pStPattern, pid::stPattern);
+    bind (pEnDemon, pid::enDemon); bind (pEnRadio, pid::enRadio); bind (pTsMix, pid::tsMix); bind (pTsDepth, pid::tsDepth); bind (pStGrid, pid::stGrid); bind (pStPattern, pid::stPattern);
     bind (pDemonTrig, pid::demonTrig); bind (pDemonPitch, pid::demonPitch); bind (pDemonMix, pid::demonMix); bind (pDemonDrive, pid::demonDrive);
     bind (pTsTrig, pid::tsTrig); bind (pTsLen, pid::tsLen); bind (pTsCurve, pid::tsCurve);
     bind (pPanOn, pid::panOn); bind (pPanTrig, pid::panTrig); bind (pPanDiv, pid::panDiv); bind (pPanDepth, pid::panDepth);
@@ -184,7 +184,7 @@ void T2FMasterMixProcessor::readParameters()
         a.ecPing = pEcPing.get() > 0.5f; a.ecLow = pEcLow.get(); a.ecHigh = pEcHigh.get(); a.ecDuck = pEcDuck.get() > 0.5f;
         a.stOn = pStOn.get() > 0.5f && pEnStutter.get() > 0.5f; a.stTarget = (int) pStTarget.get(); a.stDiv = (int) pStDiv.get();
         a.stRepeats = juce::roundToInt (pStRep.get()); a.stFb = pStFb.get() * 0.01f; a.stFx = (int) pStFx.get(); a.stLevel = pStLevel.get() * 0.01f;
-        a.tsLen = (int) pTsLen.get(); a.tsCurve = pTsCurve.get() * 0.01f; a.tsMix = pTsMix.get() * 0.01f;
+        a.tsLen = (int) pTsLen.get(); a.tsCurve = pTsCurve.get() * 0.01f; a.tsMix = pTsMix.get() * 0.01f; a.tsDepth = pTsDepth.get() * 0.01f;
         a.stGrid = (int) pStGrid.get(); a.stPattern = juce::roundToInt (pStPattern.get());
         a.panOn = pPanOn.get() > 0.5f; a.panDiv = (int) pPanDiv.get(); a.panDepth = pPanDepth.get() * 0.01f;
         aifx.setSettings (a);
