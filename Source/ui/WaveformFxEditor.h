@@ -65,6 +65,9 @@ namespace t2f::ui
         void clearAll() { blocks.clear(); commit(); }
         void setAll (std::vector<FxBlock> v) { blocks = std::move (v); commit(); }
         std::vector<FxBlock> getAll() const { return blocks; }
+        // tests / vidéos : fenêtre visible imposée
+        void setViewForTest (double q0, double qPerPx) { blocks = track.blocks(); seenVersion = track.getVersion(); view0 = q0; qnPerPx = qPerPx; follow = false; repaint(); }
+        float mainWidthForTest() const { return mainArea().getWidth(); }
 
         void zoom (double factor)
         {

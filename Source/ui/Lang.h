@@ -68,6 +68,7 @@ namespace t2f::ui
             { "Tape (chaud)", "Tape (warm)" }, { "Lo-fi (sale)", "Lo-fi (dirty)" }, { "Premier mot (avant la phrase)", "First word (before phrase)" }, { "Pitch qui monte", "Pitch up" }, { "Pitch qui descend", "Pitch down" },
             { "Filtre qui s'ouvre", "Filter opens" }, { "Filtre qui se ferme", "Filter closes" }, { "Tape stop", "Tape stop" },
             { juce::String::fromUTF8 ("Reverse alterné"), "Alternating reverse" },
+            { juce::String::fromUTF8 ("Roll progressif G/D"), "Progressive L/R roll" },
             { "Auto (IA)", "Auto (AI)" }, { juce::String::fromUTF8 ("Toutes les phrases"), "Every phrase" },
             { "1 phrase sur 2", "Every 2nd phrase" }, { "1 phrase sur 4", "Every 4th phrase" }, { juce::String::fromUTF8 ("Manuel (déclencheurs)"), "Manual (triggers)" },
             { "Radio", "Radio" }, { juce::String::fromUTF8 ("Téléphone"), "Telephone" }, { juce::String::fromUTF8 ("Mégaphone"), "Megaphone" }, { "Talkie-walkie", "Walkie-talkie" },

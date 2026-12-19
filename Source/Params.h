@@ -171,7 +171,7 @@ namespace t2f
     inline juce::StringArray stTargets()   { return { "Dernier mot", "Premier mot (avant la phrase)", "Les deux" }; }
     inline juce::StringArray stDivisions() { return { "1/4", juce::String::fromUTF8 ("1/8 pointée"), "1/8", "1/8 triolet", "1/16", "1/16 triolet", "1/32", "1/64" }; }
     inline constexpr float stDivBeats[]    { 1.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f, 0.0625f };
-    inline juce::StringArray stFxs()       { return { "Classique", "Pitch qui monte", "Pitch qui descend", "Filtre qui s'ouvre", "Filtre qui se ferme", "Tape stop", juce::String::fromUTF8 ("Reverse alterné") }; }
+    inline juce::StringArray stFxs()       { return { "Classique", "Pitch qui monte", "Pitch qui descend", "Filtre qui s'ouvre", "Filtre qui se ferme", "Tape stop", juce::String::fromUTF8 ("Reverse alterné"), juce::String::fromUTF8 ("Roll progressif G/D") }; }
     inline constexpr float ecDivBeats[]    { 4.0f, 3.0f, 2.0f, 4.0f / 3.0f, 1.5f, 1.0f, 2.0f / 3.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.375f, 0.25f, 1.0f / 6.0f, 0.125f };
 
     // Gammes de l'Auto-Pitch : Off, Chromatique, puis 12 majeures et 12 mineures

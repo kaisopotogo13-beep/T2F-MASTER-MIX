@@ -375,6 +375,7 @@ namespace t2f::dsp
         void manualStutter (long long a, long long b) noexcept
         {
             // grille du stutter : division (1/4 … 1/32) et motif de 8 pas (pas éteint = silence)
+            if (st.stFx == 7) { manualRoll (a, b); return; }
             const int len = std::max (16, std::min ((int) (b - a), stGridLen()));
             const int reps = std::max (1, (int) ((b - a) / len));
             muteDry (a, b);
@@ -384,6 +385,46 @@ namespace t2f::dsp
             const int rotated = ((pat >> rot) | (pat << (8 - rot))) & 255;
             renderStutter (stZone0 > 0 ? stZone0 : a, len, a, false, reps, true, rotated);
             stStep0 += reps;
+        }
+
+        // Roll progressif G/D : la tranche se répète de plus en plus vite (grille choisie -> 1/32),
+        // en alternant gauche / droite de plus en plus large, le filtre s'ouvre ; calé sur le tempo
+        void manualRoll (long long a, long long b) noexcept
+        {
+            muteDry (a, b);
+            const long long src = stZone0 > 0 ? stZone0 : a;
+            const long long zone = b - a;
+            const int minLen = std::max (16, (int) (beatSec() * 0.125 * sr));
+            int len = std::max (minLen, std::min ((int) zone, stGridLen()));
+            const float base = 1.0f / std::max (0.3f, lvlTarget[3]);  wetType = 3;
+            const int fade = std::max (8, (int) (sr * 0.005));
+            long long pos = a; int k = 0;
+            float lp[2] { 0, 0 };
+            while (pos < b)
+            {
+                const float prog = (float) (pos - a) / (float) std::max (1LL, zone) + 0.01f;   // (arrondis : une tranche pile à mi-parcours compte comme « après »)
+                // la tranche raccourcit à mi-parcours, puis aux 3/4, puis aux 7/8
+                const int want = prog < 0.5f ? len : prog < 0.75f ? len / 2 : prog < 0.875f ? len / 4 : len / 8;
+                const int l = std::max (minLen, want);
+                const int n = (int) std::min ((long long) l, b - pos);
+                const float side = (k % 2 == 0 ? -1.0f : 1.0f) * (0.25f + 0.75f * prog);
+                const float ang = (side + 1.0f) * 0.25f * (float) pi;
+                const float gl = std::cos (ang) * 1.41421356f, gr = std::sin (ang) * 1.41421356f;
+                const float cut = 0.35f + 0.65f * prog;
+                const float coef = std::exp (-2.0f * (float) pi * (600.0f + 15000.0f * cut * cut) / (float) sr);
+                const float g = base * (0.85f + 0.15f * prog);
+                for (int i = 0; i < n; ++i)
+                {
+                    const size_t q = (size_t) ((src + i) & mask);
+                    float ml = inR[0][q], mr = inR[1][q];
+                    lp[0] = ml + coef * (lp[0] - ml); lp[1] = mr + coef * (lp[1] - mr);
+                    const float m = 0.5f * (lp[0] + lp[1]);
+                    const float env = std::min (1.0f, std::min ((float) i, (float) (n - 1 - i)) / (float) fade);
+                    addWet (pos + i, m * gl * g * env, m * gr * g * env);
+                }
+                pos += n; ++k;
+            }
+            addMark (3, a, b);
         }
 
         // historique des déclencheurs (un pas toutes les 5 ms, ~5 s)
@@ -648,7 +689,7 @@ namespace t2f::dsp
             addMark (3, before ? anchor - (long long) reps * len : anchor, before ? anchor : anchor + (long long) reps * len);
             const float pk = peakOf (a, len);
             const float base = flat ? 1.0f / std::max (0.3f, lvlTarget[3]) : 1.0f;  wetType = 3;   // haché « à la place » : même volume que la voix
-            const int fade = std::max (8, (int) (sr * 0.003));
+            const int fade = std::max (8, (int) (sr * 0.006));   // tranches fondues : haché mais musical
             float lp[2] { 0, 0 };
             for (int k = 0; k < reps; ++k)
             {
@@ -782,7 +823,7 @@ namespace t2f::dsp
             const int len = total - kp;
             const float opk = std::max (1.0e-6f, best * 0.5f);
             // 3) niveau : la crête de la montée arrive légèrement sous la voix
-            float gain = bvJob.pk / opk * 0.45f;  wetType = 0;
+            float gain = bvJob.pk / opk * 0.8f;  wetType = 0;   // assez présente pour s'entendre sur une prod, sans couvrir la voix
             if (mode == 1) gain *= 0.85f;
             // 4) forme de la montée : silence -> montée qui accélère -> coupure nette sur le mot (effet de surprise)
             const int cut = std::max (8, (int) (sr * (mode == 4 ? 0.0015 : 0.003)));

@@ -2,6 +2,7 @@
 // l'interface est dessinée image par image, le son traité est enregistré.
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../Source/PluginEditor.h"
+#include "../Source/ui/WaveformFxEditor.h"
 #include <cstdio>
 #include <cstdlib>
 #ifdef _WIN32
@@ -31,12 +32,27 @@ namespace
         bool useStart = false;
         bool triple = false;                    // brute / avec T2F / avec T2F + prod (même phrase 3 fois)                    // APRÈS rejoue exactement la même phrase
         std::function<void (T2FMasterMixProcessor&, double /*t*/, double /*dur*/)> automate;
-        int kind = 0;                           // 0 module, 1 intro, 2 outro, 3 preset
+        int kind = 0;                           // 0 module, 1 intro, 2 outro, 3 preset, 7 AI FX peint, 8 options
+        std::vector<t2f::FxBlock> blocks;       // kind 7 : effets peints (en noires)
     };
 
     void setP (T2FMasterMixProcessor& p, const char* id, float v)
     {
         if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+    }
+    double bpmV2() { return std::getenv ("T2F_BPM") ? std::atof (std::getenv ("T2F_BPM")) : 120.0; }
+    double ppq0V2() { return std::getenv ("T2F_PPQ0") ? std::atof (std::getenv ("T2F_PPQ0")) : 0.0; }
+    double qOf (double sec) { return (sec + ppq0V2()) * bpmV2() / 60.0; }
+    const char* fxName (int type)
+    {
+        static const char* n[] = { "BACKVERB", "REVERSE", "\xc3\x89" "CHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "REFRAIN", "DEMON" };
+        return n[juce::jlimit (0, 8, type)];
+    }
+    int cardOf (int type) { switch (type) { case 2: return 0; case 0: case 1: return 1; case 3: return 2; case 5: return 3; case 8: return 4; case 4: return 5; case 6: return 7; case 7: return 6; default: return 0; } }
+    juce::Colour fxCol (int type)
+    {
+        static const juce::uint32 c[] = { 0xff2b9bff, 0xff2b9bff, 0xffff6b2b, 0xffffd12b, 0xffff3b8d, 0xffc8d0dc, 0xff5ef2a0, 0xffe8ecf4, 0xff9b51e0 };
+        return juce::Colour (c[juce::jlimit (0, 8, type)]);
     }
     float ramp (double t, double t0, double len) { return (float) juce::jlimit (0.0, 1.0, (t - t0) / len); }
     float ease (float x) { return x * x * (3 - 2 * x); }
@@ -216,7 +232,67 @@ int promoMain (const char* voicePath, const char* outDir)
     { Section s; s.kind = 2; s.dur = 7.0; s.abSplit = false; s.preset = 0; s.title = "T2F MASTER MIX";
       s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
 
-    if (std::getenv ("T2F_PROMO_AD") != nullptr)
+    if (std::getenv ("T2F_PROMO_V2") != nullptr)
+    {
+        S.clear();
+        const juce::StringArray nm = T2FMasterMixProcessor::presetNames();
+        const int pv = juce::jmax (0, nm.indexOf ("Rap FR - Voix Devant"));
+        // starts (secondes dans la chanson) : T2F_STARTS ; blocs en secondes : T2F_FX1 / T2F_FX2 = "type:debut:fin,..."
+        auto blocksFrom = [] (const char* env)
+        {
+            std::vector<t2f::FxBlock> v;
+            if (auto* e = std::getenv (env))
+                for (auto& item : juce::StringArray::fromTokens (e, ",", ""))
+                {
+                    auto f = juce::StringArray::fromTokens (item, ":", "");
+                    if (f.size() == 3) v.push_back ({ f[0].getIntValue(), qOf (f[1].getDoubleValue()), qOf (f[2].getDoubleValue()) });
+                }
+            return v;
+        };
+        { Section s; s.kind = 1; s.dur = 3.5; s.abSplit = false; s.useStart = true; s.preset = pv;
+          s.title = "T2F MASTER MIX V2.0"; s.subtitle = juce::String::fromUTF8 ("Le plugin vocal gratuit : nettoyage, auto-tune, effets IA, mastering");
+          s.tag = "NOUVEAU"; s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+        { Section s; s.kind = 4; s.dur = 10.8; s.repeat = true; s.bypassBefore = true; s.useStart = true; s.preset = pv;
+          s.title = juce::String::fromUTF8 ("AVANT / APRÈS"); s.subtitle = juce::String::fromUTF8 ("Ta voix brute, puis la même phrase dans T2F (preset Rap FR - Voix Devant)");
+          s.automate = [] (T2FMasterMixProcessor& p, double t, double d) { setP (p, pid::bypass, t < d * 0.5 ? 1.0f : 0.0f); };
+          S.push_back (s); }
+        { Section s; s.kind = 4; s.dur = 8.0; s.repeat = true; s.useStart = true; s.preset = pv; s.crop = { 1404, 244, 250, 220 };
+          s.title = "AUTO-PITCH PRO"; s.subtitle = juce::String::fromUTF8 ("Tonalité, gamme, vitesse, humanize : du naturel à l'effet à fond");
+          s.automate = [] (T2FMasterMixProcessor& p, double t, double d)
+          { setP (p, pid::bypass, 0.0f); const bool on = t >= d * 0.5; setP (p, pid::tuneScale, on ? 1.0f : 0.0f); setP (p, pid::tuneAmount, on ? 95.0f : 0.0f);
+            setP (p, pid::tuneRetune, on ? 0.0f : 101.0f); };
+          S.push_back (s); }
+        // un effet par scène : T2F_FXLIST = "type|debut|fin|titre|sous-titre|id=v,id=v;..." (temps en secondes dans la chanson)
+        if (auto* e = std::getenv ("T2F_FXLIST"))
+        {
+            auto list = juce::StringArray::fromTokens (juce::String::fromUTF8 (e), ";", "");
+            int num = 0;
+            for (auto& item : list)
+            {
+                auto f = juce::StringArray::fromTokens (item, "|", "");
+                if (f.size() < 6) continue;
+                Section s; s.kind = 7; s.dur = 5.5; s.useStart = true; s.preset = pv; s.showAi = true; s.abSplit = false;
+                s.blocks = { { f[0].getIntValue(), qOf (f[1].getDoubleValue()), qOf (f[2].getDoubleValue()) } };
+                s.title = f[3]; s.subtitle = f[4];
+                s.tag = "AI FX  " + juce::String::fromUTF8 ("•") + "  EFFET " + juce::String (++num) + " / " + juce::String (list.size());
+                std::vector<std::pair<juce::String, float>> sets;
+                for (auto& kv : juce::StringArray::fromTokens (f[5], ",", ""))
+                    if (kv.contains ("=")) sets.push_back ({ kv.upToFirstOccurrenceOf ("=", false, false), kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue() });
+                s.automate = [sets] (T2FMasterMixProcessor& p, double, double)
+                {
+                    setP (p, pid::bypass, 0.0f);
+                    for (auto& kv : sets) setP (p, kv.first.toRawUTF8(), kv.second);
+                };
+                S.push_back (s);
+            }
+        }
+        { Section s; s.kind = 8; s.dur = 7.5; s.useStart = true; s.preset = pv; s.abSplit = false;
+          s.title = "TOUTES LES OPTIONS"; s.subtitle = juce::String::fromUTF8 ("Tout ce qu'il faut pour ta voix, dans un seul plugin");
+          s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+        { Section s; s.kind = 2; s.dur = 5.0; s.abSplit = false; s.useStart = true; s.preset = pv; s.title = "T2F MASTER MIX";
+          s.tag = juce::String::fromUTF8 ("100 % GRATUIT"); s.automate = [] (T2FMasterMixProcessor&, double, double) {}; S.push_back (s); }
+    }
+    else if (std::getenv ("T2F_PROMO_AD") != nullptr)
     {
         S.clear();
         { Section s; s.kind = 1; s.dur = 3.5; s.abSplit = false; s.useStart = true; s.preset = 0;
@@ -410,14 +486,35 @@ int promoMain (const char* voicePath, const char* outDir)
 
         auto proc = std::make_unique<T2FMasterMixProcessor>();
         proc->setPlayConfigDetails (2, 2, SR, SPF);
-        struct Tempo : juce::AudioPlayHead { double bpm = 120; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); return i; } };
+        struct Tempo : juce::AudioPlayHead
+        {
+            double bpm = 120, ppq = 0; bool play = false;
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo i; i.setBpm (bpm);
+                if (play) { i.setIsPlaying (true); i.setPpqPosition (ppq); i.setTimeSignature (juce::AudioPlayHead::TimeSignature { 4, 4 }); }
+                return i;
+            }
+        };
         static Tempo tempoHead;
         if (auto* b = std::getenv ("T2F_BPM")) tempoHead.bpm = std::atof (b);
         proc->setPlayHead (&tempoHead);
+        tempoHead.play = sec.kind == 7;
+        if (sec.kind == 7)
+        {
+            proc->fxTrack.setBlocks (sec.blocks);
+            // forme d'onde de toute la voix, comme après une lecture complète
+            const double qps = bpmV2() / 60.0 / SR;
+            for (int a = 0; a < vlen; a += 4096)
+                proc->fxTrack.recordBlock (qOf (a / SR), qps, voice.getReadPointer (0) + a, voice.getReadPointer (1) + a, std::min (4096, vlen - a));
+        }
         proc->prepareToPlay (SR, SPF);
         double fakeNow = 0;
         proc->clock = [&fakeNow] { return (juce::int64) (fakeNow * 1000.0); };
         if (sec.kind == 0 || sec.kind == 5) baseState (*proc); else proc->loadPreset (sec.preset);
+        if (auto* bs = std::getenv ("T2F_BASESET"))
+            for (auto& kv : juce::StringArray::fromTokens (bs, ",", ""))
+                if (kv.contains ("=")) setP (*proc, kv.upToFirstOccurrenceOf ("=", false, false).toRawUTF8(), kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
         if (sec.kind == 5) for (auto id : { pid::dnAmount, pid::clarity, pid::deessAmount, pid::air, pid::compAmount }) setP (*proc, id, 5.0f);
         sec.automate (*proc, 0.0, sec.dur);
         if (sec.kind == 4) setP (*proc, pid::bypass, 1.0f);
@@ -427,6 +524,13 @@ int promoMain (const char* voicePath, const char* outDir)
         std::unique_ptr<T2FMasterMixEditor> ed (dynamic_cast<T2FMasterMixEditor*> (proc->createEditor()));
         ed->setSize (T2FMasterMixEditor::baseW, T2FMasterMixEditor::baseH);
         if (sec.showAi) ed->openAiPanel();
+        int curCard = -1;
+        if (sec.kind == 7)
+        {
+            const double span = sec.dur * bpmV2() / 60.0;
+            ed->setAiViewForTest (qOf (start) - span * 0.12, span * 1.25);
+            if (! sec.blocks.empty()) { curCard = cardOf (sec.blocks[0].type); ed->setAiPage (curCard); }
+        }
 
         const juce::AudioBuffer<float>& src = sec.prep == 1 ? voice : sec.prep == 2 ? roomy : voice;
         const int L = proc->getLatencySamples();
@@ -450,7 +554,9 @@ int promoMain (const char* voicePath, const char* outDir)
                     if (sec.prep == 1 && k < vlen) v += noise.getSample (c, k);
                     blk.setSample (c, i, v);
                 }
+            tempoHead.ppq = qOf (pos / SR);
             proc->processBlock (blk, midi);
+            if (sec.kind == 7) proc->fxTrack.playPpq = qOf ((pos - L) / SR);   // tête de lecture = ce qu'on entend
             // la sortie correspond à l'entrée retardée de L
             for (int c = 0; c < 2; ++c)
                 for (int i = 0; i < SPF; ++i)
@@ -479,6 +585,13 @@ int promoMain (const char* voicePath, const char* outDir)
             sec.automate (*proc, t, sec.dur);
             if (sec.kind == 5 && ! assistStarted && t > 0.8) { proc->startAssist(); assistStarted = true; }
             feed (pos); pos += SPF;
+            int activeType = -1;
+            if (sec.kind == 7)
+            {
+                const double qNow = qOf (start + t);
+                for (auto& b : sec.blocks) if (qNow >= b.a && qNow < b.b) activeType = b.type;
+                if (activeType >= 0 && cardOf (activeType) != curCard) { curCard = cardOf (activeType); ed->setAiPage (curCard); }
+            }
             ed->refreshDisplays();
 
             juce::Graphics g (frame);
@@ -487,7 +600,12 @@ int promoMain (const char* voicePath, const char* outDir)
             // ---- en-tête
             {
                 auto logo = image (BinaryData::logo_png, BinaryData::logo_pngSize);
-                g.drawImage (logo, juce::Rectangle<float> (60, 66, 110, 110.0f * logo.getHeight() / logo.getWidth()));
+                const juce::Rectangle<float> lr (60, 66, 110, 110.0f * logo.getHeight() / logo.getWidth());
+                g.setGradientFill (juce::ColourGradient (col::purple.withAlpha (0.35f), lr.getCentreX(), lr.getCentreY(), col::purple.withAlpha (0.0f), lr.getRight() + 24, lr.getCentreY(), true));
+                g.fillEllipse (lr.expanded (24, 30));
+                g.setOpacity (1.0f);
+                g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+                g.drawImage (logo, lr);
                 g.setFont (font (44, W::bold)); g.setColour (col::text);
                 g.drawText ("T2F MASTER", juce::Rectangle<float> (190, 70, 330, 60), juce::Justification::centredLeft);
                 g.setFont (font (44, W::bold));
@@ -506,19 +624,20 @@ int promoMain (const char* voicePath, const char* outDir)
                     neonText (g, sec.tag, { 0, 238, (float) VW, 40 }, juce::Justification::centred, col::orange, appear);
                 }
                 const float ts = sec.kind == 3 ? (sec.title.length() > 26 ? 50.0f : 60.0f) : 76.0f;
-                neonTitle (g, sec.title, { 30, 280, (float) VW - 60, 110 }, ts * (0.9f + 0.1f * appear), sec.kind == 3 ? col::pink : col::cyan);
+                neonTitle (g, sec.title, { 30, 280, (float) VW - 60, 110 }, ts * (0.9f + 0.1f * appear), sec.kind == 3 ? col::pink : (sec.kind == 7 && ! sec.blocks.empty() && sec.tag.isNotEmpty()) ? fxCol (sec.blocks[0].type) : col::cyan);
                 g.setFont (font (34, W::medium)); g.setColour (col::text.withAlpha (appear));
                 g.drawFittedText (sec.subtitle, juce::Rectangle<int> (70, 398, VW - 140, 96), juce::Justification::centred, 2);
             }
 
             // ---- le plugin (entier ou zoom sur le module)
-            juce::Rectangle<float> crop = sec.crop.isEmpty() ? juce::Rectangle<float> (0, 0, 1928, 1172) : sec.crop.expanded (10);
+            juce::Rectangle<float> crop = sec.kind == 7 ? juce::Rectangle<float> (10, 160, 1350, 960)
+                                       : sec.crop.isEmpty() ? juce::Rectangle<float> (0, 0, 1928, 1172) : sec.crop.expanded (10);
             float zoomIn = 1.0f;
             if (sec.kind == 1) zoomIn = 0.86f + 0.14f * ease (ramp (t, 0.0, 3.0));
-            const float maxW = 1000.0f * zoomIn, maxH = 780.0f;
+            const float maxW = 1000.0f * zoomIn, maxH = sec.kind == 8 ? 400.0f : 780.0f;
             const float sc = std::min (maxW / crop.getWidth(), maxH / crop.getHeight());
             const float vw = crop.getWidth() * sc, vh = crop.getHeight() * sc;
-            const float cy = sec.kind == 2 ? 1000.0f : 940.0f;
+            const float cy = sec.kind == 2 ? 1000.0f : sec.kind == 8 ? 740.0f : 940.0f;
             juce::Rectangle<float> view ((VW - vw) * 0.5f, cy - vh * 0.5f, vw, vh);
             {
                 // cadre lumineux
@@ -565,6 +684,52 @@ int promoMain (const char* voicePath, const char* outDir)
                 juce::Path bar; bar.startNewSubPath (150, 1483); bar.lineTo (150 + 780 * pr, 1483);
                 neonStroke (g, bar, blueToPink (150, 0, 930, 0), 4.0f, 0.9f);
             }
+            else if (sec.kind == 7)
+            {
+                static const juce::uint32 cols[] = { 0xff2b9bff, 0xff2b9bff, 0xffff6b2b, 0xffffd12b, 0xffff3b8d, 0xffc8d0dc, 0xff5ef2a0, 0xffe8ecf4, 0xff9b51e0 };
+                const juce::Rectangle<float> r (240, 1370, 600, 96);
+                g.setColour (juce::Colour (0xff12151c)); g.fillRoundedRectangle (r, 48);
+                if (activeType >= 0)
+                {
+                    const auto c = juce::Colour (cols[activeType]);
+                    neonBox (g, r, 48, c, 1.0f);
+                    g.setFont (font (50, W::bold));
+                    neonText (g, juce::String::fromUTF8 (fxName (activeType)), r, juce::Justification::centred, c);
+                }
+                else
+                {
+                    g.setColour (juce::Colours::white.withAlpha (0.15f)); g.drawRoundedRectangle (r, 48, 1.5f);
+                    g.setFont (font (36, W::bold)); g.setColour (col::dim);
+                    g.drawText (juce::String::fromUTF8 ("VOIX + PROD"), r, juce::Justification::centred);
+                }
+                const float pr = (float) (t / sec.dur);
+                g.setColour (juce::Colours::white.withAlpha (0.1f)); g.fillRoundedRectangle (150, 1490, 780, 6, 3);
+                juce::Path bar; bar.startNewSubPath (150, 1493); bar.lineTo (150 + 780 * pr, 1493);
+                neonStroke (g, bar, blueToPink (150, 0, 930, 0), 4.0f, 0.9f);
+            }
+            else if (sec.kind == 8)
+            {
+                static const char* items[] = {
+                    "Débruitage neuronal", "De-reverb", "De-esser", "Anti-résonances",
+                    "Auto-Pitch Pro", "Formant", "Saturation lampe / bande", "Compresseur + Mix",
+                    "EQ dynamique 3 bandes", "Doubleur & chorus", "Réverb & écho", "Limiteur LUFS",
+                    "AI FX peints", "Écho • Backverb • Reverse", "Stutter 8 pas", "Tape Stop • Demon • Radio",
+                    "Auto-Pan • Couplet / Refrain", "Live Monitor 0 latence", "39 presets • A/B", "AI Assist • FR / EN" };
+                const juce::Colour ic[] = { col::cyan, col::cyan, col::cyan, col::cyan, col::purple, col::purple, col::orange, col::orange,
+                                            col::orange, col::purple, col::purple, col::orange, col::pink, col::pink, col::pink, col::pink,
+                                            col::pink, col::cyan, col::cyan, col::cyan };
+                for (int k = 0; k < 20; ++k)
+                {
+                    const float a = ease (ramp (t, 0.3 + k * 0.17, 0.35));
+                    if (a <= 0.0f) continue;
+                    const int row = k / 2, colm = k % 2;
+                    juce::Rectangle<float> r (60.0f + colm * 490.0f, 975.0f + row * 54.0f + (1.0f - a) * 14.0f, 470.0f, 44.0f);
+                    g.setColour (juce::Colour (0xff12151c).withAlpha (0.9f * a)); g.fillRoundedRectangle (r, 22);
+                    neonBox (g, r, 22, ic[k], 0.55f * a);
+                    g.setFont (font (25, W::semibold)); g.setColour (col::text.withAlpha (a));
+                    g.drawFittedText (juce::String::fromUTF8 (items[k]), r.reduced (14, 0).toNearestInt(), juce::Justification::centred, 1);
+                }
+            }
             else if (sec.kind == 6)
             {
                 g.setFont (font (sec.tag.length() > 24 ? 46.0f : 54.0f, W::bold));
@@ -598,7 +763,7 @@ int promoMain (const char* voicePath, const char* outDir)
                     g.setFont (font (84, W::bold));
                     neonText (g, sec.tag, { 0, 1330, (float) VW, 100 }, juce::Justification::centred, col::pink, 0.6f + 0.4f * (float) std::abs (std::sin (t * 4.0)));
                     g.setFont (font (34, W::semibold)); g.setColour (col::text);
-                    g.drawText (juce::String::fromUTF8 ("VST3 • AU • Windows • Mac  —  lien en bio"), juce::Rectangle<float> (0, 1440, (float) VW, 50), juce::Justification::centred);
+                    g.drawText (juce::String::fromUTF8 ("VST3 • AU • Standalone • Windows • Mac  —  lien en bio"), juce::Rectangle<float> (0, 1440, (float) VW, 50), juce::Justification::centred);
                 }
                 else
                 {
@@ -631,7 +796,7 @@ int promoMain (const char* voicePath, const char* outDir)
                 neonStroke (g, top, wc, 2.0f, 0.9f);
                 neonStroke (g, bot, wc, 2.0f, 0.9f);
                 g.setFont (font (24, W::medium)); g.setColour (col::dim);
-                g.drawText (juce::String::fromUTF8 ("SON RÉEL : la voix de T2F passée dans le plugin"), juce::Rectangle<float> (0, 1770, (float) VW, 34), juce::Justification::centred);
+                g.drawText ((std::getenv ("T2F_CAPTION") ? juce::String::fromUTF8 (std::getenv ("T2F_CAPTION")) : juce::String::fromUTF8 ("SON RÉEL : la voix de T2F passée dans le plugin")), juce::Rectangle<float> (0, 1770, (float) VW, 34), juce::Justification::centred);
             }
 
             // ---- progression de toute la vidéo

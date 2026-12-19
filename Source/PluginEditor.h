@@ -23,6 +23,7 @@ public:
     void openAiPanel() { aiPanel.setVisible (true); aiPanel.toFront (false); }
     void setAiPage (int p) { aiPanel.setPage (p); }
     void setAiColPage (int p) { aiPanel.setColPage (p); }
+    void setAiViewForTest (double q0, double qn) { aiPanel.wave->setViewForTest (q0, qn / std::max (1.0f, aiPanel.wave->mainWidthForTest())); }
     static std::unique_ptr<juce::Component> makePitchPanel (juce::AudioProcessorValueTreeState& s);
 
 private:
