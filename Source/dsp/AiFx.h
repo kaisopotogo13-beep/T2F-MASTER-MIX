@@ -387,14 +387,14 @@ namespace t2f::dsp
             stStep0 += reps;
         }
 
-        // Roll progressif G/D : la tranche se répète de plus en plus vite (grille choisie -> 1/32),
+        // Roll progressif G/D : la tranche se répète à la grille choisie puis 2 fois plus vite (au plus 1/16),
         // en alternant gauche / droite de plus en plus large, le filtre s'ouvre ; calé sur le tempo
         void manualRoll (long long a, long long b) noexcept
         {
             muteDry (a, b);
             const long long src = stZone0 > 0 ? stZone0 : a;
             const long long zone = b - a;
-            const int minLen = std::max (16, (int) (beatSec() * 0.125 * sr));
+            const int minLen = std::max (16, (int) (beatSec() * 0.25 * sr));   // jamais plus rapide que la double croche
             int len = std::max (minLen, std::min ((int) zone, stGridLen()));
             const float base = 1.0f / std::max (0.3f, lvlTarget[3]);  wetType = 3;
             const int fade = std::max (8, (int) (sr * 0.005));
@@ -403,8 +403,8 @@ namespace t2f::dsp
             while (pos < b)
             {
                 const float prog = (float) (pos - a) / (float) std::max (1LL, zone) + 0.01f;   // (arrondis : une tranche pile à mi-parcours compte comme « après »)
-                // la tranche raccourcit à mi-parcours, puis aux 3/4, puis aux 7/8
-                const int want = prog < 0.5f ? len : prog < 0.75f ? len / 2 : prog < 0.875f ? len / 4 : len / 8;
+                // la tranche garde la grille choisie, puis passe 2 fois plus vite pour la deuxième moitié
+                const int want = prog < 0.5f ? len : len / 2;
                 const int l = std::max (minLen, want);
                 const int n = (int) std::min ((long long) l, b - pos);
                 const float side = (k % 2 == 0 ? -1.0f : 1.0f) * (0.25f + 0.75f * prog);
