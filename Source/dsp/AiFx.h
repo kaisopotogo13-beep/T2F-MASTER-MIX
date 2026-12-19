@@ -368,14 +368,15 @@ namespace t2f::dsp
 
         int stGridLen() const noexcept
         {
-            static constexpr double gridBeats[4] { 1.0, 0.5, 0.25, 0.125 };
-            return std::max (16, (int) (beatSec() * gridBeats[juce::jlimit (0, 3, st.stGrid)] * sr));
+            static constexpr double gridBeats[5] { 1.0, 0.5, 0.25, 0.125, 1.0 / 3.0 };
+            return std::max (16, (int) (beatSec() * gridBeats[juce::jlimit (0, 4, st.stGrid)] * sr));
         }
         long long stZone0 = 0; int stStep0 = 0;
         void manualStutter (long long a, long long b) noexcept
         {
             // grille du stutter : division (1/4 … 1/32) et motif de 8 pas (pas éteint = silence)
             if (st.stFx == 7) { manualRoll (a, b); return; }
+            if (st.stFx == 8) { manualGlitch (a, b); return; }
             const int len = std::max (16, std::min ((int) (b - a), stGridLen()));
             const int reps = std::max (1, (int) ((b - a) / len));
             muteDry (a, b);
@@ -423,6 +424,47 @@ namespace t2f::dsp
                     addWet (pos + i, m * gl * g * env, m * gr * g * env);
                 }
                 pos += n; ++k;
+            }
+            addMark (3, a, b);
+        }
+
+        // Glitch (CD rayé) : la voix « saute » comme un disque rayé, calée sur la grille :
+        // tranche répétée, petit retour en arrière, morceau coupé net, son un peu abîmé (lo-fi)
+        void manualGlitch (long long a, long long b) noexcept
+        {
+            muteDry (a, b);
+            const long long zone = b - a;
+            const int step = std::max (16, std::min ((int) zone, stGridLen()));
+            const float base = 1.0f / std::max (0.3f, lvlTarget[3]);  wetType = 3;
+            const int fade = std::max (4, (int) (sr * 0.0012));       // coupures franches (sans clic)
+            const int hold = std::max (1, (int) (sr / 12000.0));       // échantillonnage réduit
+            juce::uint32 rnd = (juce::uint32) (a * 2654435761u) | 1u;
+            auto next = [&rnd] { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; return (float) (rnd & 0xffff) / 65535.0f; };
+            long long pos = a, srcOff = 0, lastOff = 0; int k = 0;
+            float hl = 0, hr = 0;
+            while (pos < b)
+            {
+                int n = step;
+                const float r = next();
+                if (k == 0) srcOff = 0;                                  // ça démarre sur le mot
+                else if (r < 0.45f) srcOff = lastOff;                     // le disque saute : même morceau
+                else if (r < 0.70f) srcOff = lastOff + step;              // il avance un peu
+                else if (r < 0.85f) srcOff = 0;                           // retour au début du mot
+                else { srcOff = lastOff; n = std::max (16, step / 2); }  // micro-saut deux fois plus court
+                srcOff = std::min (srcOff, std::max (0LL, zone - n));
+                n = (int) std::min ((long long) n, b - pos);
+                const float g = base * (0.9f + 0.1f * next());
+                for (int i = 0; i < n; ++i)
+                {
+                    const size_t q = (size_t) ((a + srcOff + i) & mask);
+                    if (i % hold == 0) { hl = inR[0][q]; hr = inR[1][q]; }
+                    // lo-fi léger : un peu de crénelage et de grain, la voix reste lisible
+                    const float l = 0.55f * inR[0][q] + 0.45f * std::round (hl * 40.0f) / 40.0f;
+                    const float rr = 0.55f * inR[1][q] + 0.45f * std::round (hr * 40.0f) / 40.0f;
+                    const float env = std::min (1.0f, std::min ((float) i, (float) (n - 1 - i)) / (float) fade);
+                    addWet (pos + i, l * g * env, rr * g * env);
+                }
+                lastOff = srcOff; pos += n; ++k;
             }
             addMark (3, a, b);
         }

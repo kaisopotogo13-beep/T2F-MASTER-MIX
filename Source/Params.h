@@ -171,7 +171,7 @@ namespace t2f
     inline juce::StringArray stTargets()   { return { "Dernier mot", "Premier mot (avant la phrase)", "Les deux" }; }
     inline juce::StringArray stDivisions() { return { "1/4", juce::String::fromUTF8 ("1/8 pointée"), "1/8", "1/8 triolet", "1/16", "1/16 triolet", "1/32", "1/64" }; }
     inline constexpr float stDivBeats[]    { 1.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f, 0.0625f };
-    inline juce::StringArray stFxs()       { return { "Classique", "Pitch qui monte", "Pitch qui descend", "Filtre qui s'ouvre", "Filtre qui se ferme", "Tape stop", juce::String::fromUTF8 ("Reverse alterné"), juce::String::fromUTF8 ("Roll progressif G/D") }; }
+    inline juce::StringArray stFxs()       { return { "Classique", "Pitch qui monte", "Pitch qui descend", "Filtre qui s'ouvre", "Filtre qui se ferme", "Tape stop", juce::String::fromUTF8 ("Reverse alterné"), juce::String::fromUTF8 ("Roll progressif G/D"), juce::String::fromUTF8 ("Glitch (CD rayé)") }; }
     inline constexpr float ecDivBeats[]    { 4.0f, 3.0f, 2.0f, 4.0f / 3.0f, 1.5f, 1.0f, 2.0f / 3.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.375f, 0.25f, 1.0f / 6.0f, 0.125f };
 
     // Gammes de l'Auto-Pitch : Off, Chromatique, puis 12 majeures et 12 mineures
@@ -185,7 +185,7 @@ namespace t2f
         return s;
     }
     inline juce::StringArray tsLengths()  { return { "1/4 temps", "1/2 temps", "1 temps", "2 temps", "1 mesure", "Tout le bloc" }; }
-    inline juce::StringArray stGrids()    { return { "1/4", "1/8", "1/16", "1/32" }; }
+    inline juce::StringArray stGrids()    { return { "1/4", "1/8", "1/16", "1/32", "1/8 T" }; }   // 1/8 T : triolet, 3 par temps
     inline juce::StringArray panDivs()    { return { "1/2", "1/4", "1/8", "1/16" }; }
     inline juce::StringArray keyNames()   { return { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" }; }
     inline juce::StringArray tuneTypes()  { return { "Majeure", "Mineure", "Mineure harmonique", "Penta majeure", "Penta mineure", "Blues", "Dorien", "Phrygien", "Chromatique" }; }
