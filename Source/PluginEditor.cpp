@@ -13,6 +13,84 @@ namespace
         return image (BinaryData::knob_silver_png, BinaryData::knob_silver_pngSize);
     }
 
+    //==========================================================================
+    // AUTO-PITCH PRO (fenêtre du bouton GAMME) : OFF / chromatique / tonalité + gamme, Retune Speed, Humanize
+    struct PitchProPanel : public juce::Component, private juce::AudioProcessorValueTreeState::Listener
+    {
+        explicit PitchProPanel (juce::AudioProcessorValueTreeState& st) : s (st),
+            keyPick (st, pid::tuneKey, t2f::ui::col::cyan), typePick (st, pid::tuneType, t2f::ui::col::cyan),
+            retune (st, pid::tuneRetune, knobImage (kSmall), t2f::ui::ImageKnob::Ring::neon),
+            human (st, pid::tuneHumanize, knobImage (kSmall), t2f::ui::ImageKnob::Ring::neon)
+        {
+            for (auto* b : { &offBtn, &chromBtn, &keyBtn }) { addAndMakeVisible (b); b->accent = t2f::ui::col::cyan; }
+            offBtn.onClick = [this] { setScale (0); };
+            chromBtn.onClick = [this] { setScale (1); };
+            keyBtn.onClick = [this] { setScale (26); };
+            for (juce::Component* c : { (juce::Component*) &keyPick, (juce::Component*) &typePick, (juce::Component*) &retune, (juce::Component*) &human }) addAndMakeVisible (c);
+            retune.setTooltip (t2f::ui::tt ("0 ms = hard robotic / rap effect, 100 ms = natural. AUTO = follows the AUTO-PITCH knob.",
+                                            "0 ms = effet robot / rap, 100 ms = naturel. AUTO = suit le potard AUTO-PITCH."));
+            human.setTooltip (t2f::ui::tt ("Keeps your natural vibrato while the note is corrected", "Garde ton vibrato naturel pendant que la note est corrigée"));
+            s.addParameterListener (pid::tuneKey, this); s.addParameterListener (pid::tuneType, this); s.addParameterListener (pid::tuneScale, this);
+            setSize (440, 330);
+            refresh();
+        }
+        ~PitchProPanel() override { s.removeParameterListener (pid::tuneKey, this); s.removeParameterListener (pid::tuneType, this); s.removeParameterListener (pid::tuneScale, this); }
+
+        void setScale (int idx)
+        {
+            auto* prm = s.getParameter (pid::tuneScale);
+            prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) idx)); prm->endChangeGesture();
+            refresh();
+        }
+        void refresh()
+        {
+            const int idx = (int) s.getRawParameterValue (pid::tuneScale)->load();
+            offBtn.lit = idx == 0; chromBtn.lit = idx == 1; keyBtn.lit = idx >= 2;
+            for (auto* b : { &offBtn, &chromBtn, &keyBtn }) b->repaint();
+            repaint();
+        }
+        void parameterChanged (const juce::String& id, float) override
+        {
+            juce::Component::SafePointer<PitchProPanel> safe (this);
+            juce::MessageManager::callAsync ([safe, id]
+            {
+                if (safe == nullptr) return;
+                // une tonalité ou une gamme choisie = mode « tonalité + gamme »
+                if (id != juce::String (pid::tuneScale) && (int) safe->s.getRawParameterValue (pid::tuneScale)->load() != 26) safe->setScale (26);
+                else safe->refresh();
+            });
+        }
+        void paint (juce::Graphics& g) override
+        {
+            using namespace t2f::ui;
+            g.setColour (juce::Colour (0xff1b2029)); g.fillRoundedRectangle (getLocalBounds().toFloat(), 10.0f);
+            g.setFont (font (18.0f, W::bold)); g.setColour (col::text);
+            g.drawText ("AUTO-PITCH PRO", juce::Rectangle<float> (18, 10, 300, 26), juce::Justification::centredLeft);
+            g.setFont (font (15.0f, W::medium)); g.setColour (col::label);
+            g.drawText (L ("KEY"), juce::Rectangle<float> (18, 96, 120, 30), juce::Justification::centredLeft);
+            g.drawText (tr ("SCALE", "GAMME"), juce::Rectangle<float> (18, 140, 120, 30), juce::Justification::centredLeft);
+            for (auto* k : { &retune, &human })
+            {
+                const auto b = k->getBounds().toFloat();
+                g.setFont (font (15.0f, W::semibold)); g.setColour (col::text);
+                g.drawText (k == &retune ? juce::String ("RETUNE SPEED") : juce::String ("HUMANIZE"), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() - 2, 160, 18), juce::Justification::centred);
+                g.setColour (col::cyan);
+                g.drawText (s.getParameter (k == &retune ? pid::tuneRetune : pid::tuneHumanize)->getCurrentValueAsText(),
+                            juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 16, 160, 18), juce::Justification::centred);
+            }
+        }
+        void resized() override
+        {
+            offBtn.setBounds (18, 46, 90, 34); chromBtn.setBounds (116, 46, 150, 34); keyBtn.setBounds (274, 46, 148, 34);
+            keyPick.setBounds (140, 92, 282, 38); typePick.setBounds (140, 136, 282, 38);
+            retune.setBounds (90 - 36, 190, 72, 72); human.setBounds (330 - 36, 190, 72, 72);
+        }
+        juce::AudioProcessorValueTreeState& s;
+        t2f::ui::HeaderButton offBtn { "OFF" }, chromBtn { "CHROMATIC" }, keyBtn { "KEY + SCALE" };
+        t2f::ui::ChoicePicker keyPick, typePick;
+        t2f::ui::ImageKnob retune, human;
+    };
+
     juce::Image sliderThumb() { return image (BinaryData::slider_png, BinaryData::slider_pngSize); }
 }
 
@@ -55,9 +133,10 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         { pid::spaceWidth, 1827, 584,  50, "SPACE WIDTH",      kSmall, 16, 14, false },
         { pid::dblDetune,  1648, 810,  46, "DETUNE",           kSmall, 14, 14, false },
         { pid::air,        1805, 790,  80, "HIGH",             kGold, 18, 14, false },
-        { pid::compRatio,   255, 1084, 46, "RATIO",            kSmall, 10, 14, false },
-        { pid::compAttack,  357, 1084, 46, "ATTACK",           kSmall, 10, 14, false },
-        { pid::compRelease, 460, 1084, 46, "RELEASE",          kSmall, 10, 14, false },
+        { pid::compRatio,   240, 1084, 46, "RATIO",            kSmall, 10, 14, false },
+        { pid::compAttack,  325, 1084, 46, "ATTACK",           kSmall, 10, 14, false },
+        { pid::compRelease, 410, 1084, 46, "RELEASE",          kSmall, 10, 14, false },
+        { pid::compMix,     495, 1084, 46, "MIX",              kSmall, 10, 14, false },
         { pid::limRelease, 1563, 1024, 48, "RELEASE",          kSmall, 10, 14, false },
     };
     for (auto& k : knobSpecs)
@@ -76,14 +155,33 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
             &voicesBtn, &dynBtn, &shelfBtn, &settingsBtn, &osBtn })
         root.addAndMakeVisible (c);
     root.addAndMakeVisible (overlay);
+    // ---- bypass de chaque grand module (v2.0)
+    {
+        struct PB { const char* id; const char* en; const char* fr; juce::Rectangle<int> r; };
+        const PB pbs[] = {
+            { pid::bypClean, "CLEAN & RESTORE on/off (de-click, de-noise, de-reverb, resonances, clarity)", "NETTOYAGE & RESTAURATION marche/arrêt (de-click, débruitage, de-reverb, résonances, clarté)", { 486, 205, 32, 32 } },
+            { pid::bypPitch, "PITCH & TUNE on/off", "PITCH & TUNE marche/arrêt", { 1614, 262, 30, 30 } },
+            { pid::bypSpace, "VOCAL SPACE + DOUBLER on/off", "ESPACE VOCAL + DOUBLEUR marche/arrêt", { 1580, 480, 30, 30 } },
+            { pid::bypDyn,   "CHARACTER & DYNAMICS on/off (saturation, compressor, de-esser, dynamic EQ, air)",
+                             "CARACTÈRE & DYNAMIQUE marche/arrêt (saturation, compresseur, de-esser, EQ dynamique, air)", { 1170, 907, 32, 32 } },
+            { pid::bypFinal, "FINAL LIMITER + AUTO-GAIN on/off", "LIMITEUR FINAL + AUTO-GAIN marche/arrêt", { 1452, 965, 30, 30 } },
+        };
+        for (auto& pb : pbs)
+        {
+            auto* b = powerBtns.add (new PowerButton (pr.apvts, pb.id, col::cyan));
+            b->setTooltip (tt (pb.en, pb.fr));
+            b->setBounds (pb.r);
+            root.addAndMakeVisible (b);
+        }
+    }
     root.addAndMakeVisible (licenseBtn);
     licenseBtn.flat = true;
     licenseBtn.onClick = [this] { licensePanel.open(); };
-    licenseBtn.setTooltip (juce::String::fromUTF8 ("Licence : activer T2F MASTER MIX"));
+    licenseBtn.setTooltip (tt ("License: activate T2F MASTER MIX", "Licence : activer T2F MASTER MIX"));
     root.addAndMakeVisible (aiBtn);
     aiBtn.accent = col::pink;
     aiBtn.onClick = [this] { if (aiPanel.isVisible()) aiPanel.setVisible (false); else openAiPanel(); };
-    aiBtn.setTooltip (juce::String::fromUTF8 ("AI FX : backverb, reverse, échos et stutter placés automatiquement"));
+    aiBtn.setTooltip (tt ("AI FX: backverb, reverse, echo, stutter, radio, tape stop, auto-pan and FX track", "AI FX : backverb, reverse, échos et stutter placés automatiquement"));
     root.addChildComponent (aiPanel);
     root.addChildComponent (licensePanel);
     updateLicenseButton();
@@ -93,11 +191,11 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
 
     satGroup.labels = { "Tube", "Tape", "Warmth" };
     satGroup.rowGap = 20.0f;
-    heavyCheck.setTooltip (juce::String::fromUTF8 ("Débruitage et de-reverb renforcés pour les prises très bruitées"));
-    harmonicCheck.setTooltip (juce::String::fromUTF8 ("Recrée les harmoniques aiguës perdues pendant le nettoyage"));
-    liveCheck.setTooltip (juce::String::fromUTF8 ("Mode enregistrement : latence très faible (débruitage, de-reverb et auto-tune désactivés)"));
-    autoGainCheck.setTooltip (juce::String::fromUTF8 ("Garde le même volume perçu qu'à l'entrée, quels que soient les réglages"));
-    tubes.setTooltip (juce::String::fromUTF8 ("Glisse vers le haut sur les lampes pour plus de saturation"));
+    heavyCheck.setTooltip (tt ("Stronger de-noise and de-reverb for very noisy takes", "Débruitage et de-reverb renforcés pour les prises très bruitées"));
+    harmonicCheck.setTooltip (tt ("Rebuilds the high harmonics lost during cleaning", "Recrée les harmoniques aiguës perdues pendant le nettoyage"));
+    liveCheck.setTooltip (tt ("Recording mode: zero latency (de-noise, de-reverb, resonances, auto-pitch and AI FX off, limiter without lookahead)", "Mode enregistrement : latence très faible (débruitage, de-reverb et auto-tune désactivés)"));
+    autoGainCheck.setTooltip (tt ("Keeps the same perceived loudness as the input, whatever the settings", "Garde le même volume perçu qu'à l'entrée, quels que soient les réglages"));
+    tubes.setTooltip (tt ("Drag up on the tubes for more saturation", "Glisse vers le haut sur les lampes pour plus de saturation"));
 
     // ---- en-tête
     auto arrow = [] (bool right) { return [right] (juce::Graphics& g, juce::Rectangle<float> r)
@@ -110,12 +208,12 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     prevBtn.drawContent = arrow (false); nextBtn.drawContent = arrow (true);
     prevBtn.onClick = [this] { proc.loadPreset ((proc.currentPreset - 1 + proc.getNumPrograms()) % proc.getNumPrograms()); };
     nextBtn.onClick = [this] { proc.loadPreset ((proc.currentPreset + 1) % proc.getNumPrograms()); };
-    prevBtn.setTooltip (juce::String::fromUTF8 ("Preset précédent")); nextBtn.setTooltip ("Preset suivant");
+    prevBtn.setTooltip (tt ("Previous preset", "Preset précédent")); nextBtn.setTooltip (tt ("Next preset", "Preset suivant"));
 
     aBtn.onClick = [this] { proc.selectAB (0); };
     bBtn.onClick = [this] { proc.selectAB (1); };
-    aBtn.setTooltip (juce::String::fromUTF8 ("Réglage A (compare deux réglages)"));
-    bBtn.setTooltip (juce::String::fromUTF8 ("Réglage B (compare deux réglages)"));
+    aBtn.setTooltip (tt ("Setting A (compare two settings)", "Réglage A (compare deux réglages)"));
+    bBtn.setTooltip (tt ("Setting B (compare two settings)", "Réglage B (compare deux réglages)"));
 
     auto undoIcon = [] (bool redo) { return [redo] (juce::Graphics& g, juce::Rectangle<float> r)
     {
@@ -130,12 +228,12 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     undoBtn.drawContent = undoIcon (false); redoBtn.drawContent = undoIcon (true);
     undoBtn.onClick = [this] { proc.undo.undo(); };
     redoBtn.onClick = [this] { proc.undo.redo(); };
-    undoBtn.setTooltip ("Annuler"); redoBtn.setTooltip (juce::String::fromUTF8 ("Rétablir"));
+    undoBtn.setTooltip (tt ("Undo", "Annuler")); redoBtn.setTooltip (tt ("Redo", "Rétablir"));
 
     bypassBtn.setClickingTogglesState (true);
     bypassBtn.accent = col::cyan;
     bypassAttach = std::make_unique<juce::ButtonParameterAttachment> (*pr.apvts.getParameter (pid::bypass), bypassBtn, &pr.undo);
-    bypassBtn.setTooltip (juce::String::fromUTF8 ("Écoute le son d'origine (même latence, sans décalage)"));
+    bypassBtn.setTooltip (tt ("Listen to the original sound (same latency, no offset)", "Écoute le son d'origine (même latence, sans décalage)"));
 
     assistBtn.accent = col::orange;
     assistBtn.lit = true;
@@ -158,11 +256,11 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         }
         neonStroke (g, chip, col::orange, 1.3f, 0.8f);
         g.setFont (font (15.0f, W::semibold));
-        neonText (g, proc.isAssistRunning() ? juce::String::fromUTF8 ("ÉCOUTE…") : juce::String ("AI ASSIST"),
+        neonText (g, proc.isAssistRunning() ? tr ("LISTENING…", "ÉCOUTE…") : juce::String ("AI ASSIST"),
                   r.withTrimmedLeft (34), juce::Justification::centredLeft, juce::Colour (0xffffb357));
     };
-    assistBtn.onClick = [this] { proc.startAssist(); toast = juce::String::fromUTF8 ("AI Assist écoute ta voix pendant 6 secondes : lance la lecture."); toastUntil = proc.clock() + 7000; };
-    assistBtn.setTooltip (juce::String::fromUTF8 ("Écoute ta voix 6 secondes puis règle tous les modules automatiquement"));
+    assistBtn.onClick = [this] { proc.startAssist(); toast = tr ("AI Assist listens to your voice for 6 seconds: start playback.", "AI Assist écoute ta voix pendant 6 secondes : lance la lecture."); toastUntil = proc.clock() + 7000; };
+    assistBtn.setTooltip (tt ("Listens to your voice for 6 seconds, then sets every module automatically", "Écoute ta voix 6 secondes puis règle tous les modules automatiquement"));
 
     presetBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
     {
@@ -175,7 +273,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         g.setColour (juce::Colour (0xffc8cedb)); g.strokePath (p, juce::PathStrokeType (1.6f));
     };
     presetBtn.onClick = [this] { showPresetMenu(); };
-    presetBtn.setTooltip ("Choisir un preset");
+    presetBtn.setTooltip (tt ("Choose a preset", "Choisir un preset"));
 
     scaleBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
     {
@@ -185,7 +283,11 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         if (on) neonBox (g, r, 6.0f, col::cyan, 0.7f);
         else { g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
         g.setColour (on ? col::cyan : juce::Colour (0xffc8cedb)); g.setFont (font (13.0f, W::semibold));
-        g.drawText (idx == 1 ? juce::String ("CHROM") : on ? t2f::scaleNames()[idx] : juce::String ("SCALE"), r.withTrimmedRight (12), juce::Justification::centred);
+        juce::String txt = idx == 1 ? juce::String ("CHROM") : on ? t2f::scaleNames()[idx] : L ("SCALE");
+        if (idx == 26)
+            txt = t2f::keyNames()[(int) proc.apvts.getRawParameterValue (pid::tuneKey)->load()] + " "
+                + t2f::tuneTypesShort()[(int) proc.apvts.getRawParameterValue (pid::tuneType)->load()];
+        g.drawFittedText (txt, r.withTrimmedRight (12).toNearestInt(), juce::Justification::centred, 1, 0.7f);
         juce::Path p; const float x = r.getRight() - 10, y = r.getCentreY();
         p.startNewSubPath (x - 3, y - 2); p.lineTo (x, y - 5); p.lineTo (x + 3, y - 2);
         p.startNewSubPath (x - 3, y + 2); p.lineTo (x, y + 5); p.lineTo (x + 3, y + 2);
@@ -193,26 +295,10 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     };
     scaleBtn.onClick = [this]
     {
-        juce::PopupMenu m;
-        const auto names = t2f::scaleNames();
-        const int cur = (int) proc.apvts.getRawParameterValue (pid::tuneScale)->load();
-        m.addSectionHeader ("AUTO-PITCH");
-        m.addItem (1, juce::String::fromUTF8 ("OFF (pas de correction)"), true, cur == 0);
-        m.addItem (2, juce::String::fromUTF8 ("CHROMATIQUE (toutes les notes)"), true, cur == 1);
-        juce::PopupMenu maj, min;
-        for (int i = 2; i < 14; ++i) maj.addItem (i + 1, names[i], true, cur == i);
-        for (int i = 14; i < 26; ++i) min.addItem (i + 1, names[i], true, cur == i);
-        m.addSubMenu ("Gammes majeures", maj); m.addSubMenu ("Gammes mineures", min);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scaleBtn), [this] (int r)
-        {
-            if (r <= 0) return;
-            proc.undo.beginNewTransaction();
-            auto* prm = proc.apvts.getParameter (pid::tuneScale);
-            prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) (r - 1))); prm->endChangeGesture();
-            scaleBtn.repaint();
-        });
+        auto panel = std::make_unique<PitchProPanel> (proc.apvts);
+        juce::CallOutBox::launchAsynchronously (std::move (panel), scaleBtn.getScreenBounds(), nullptr);
     };
-    scaleBtn.setTooltip (juce::String::fromUTF8 ("Gamme de l'auto-tune (OFF = désactivé)"));
+    scaleBtn.setTooltip (tt ("Auto-pitch key, scale, retune speed and humanize", "Gamme de l'auto-tune (OFF = désactivé)"));
 
     voicesBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
     {
@@ -221,7 +307,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         if (v > 0) neonBox (g, r, 6.0f, col::cyan, 0.7f);
         else { g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
         g.setColour (v > 0 ? col::cyan : juce::Colour (0xffc8cedb)); g.setFont (font (14.0f, W::medium));
-        g.drawText (v == 0 ? juce::String ("VOICES") : juce::String (v) + (v > 1 ? " VOICES" : " VOICE"), r, juce::Justification::centred);
+        g.drawText (v == 0 ? L ("VOICES") : juce::String (v) + " " + (v > 1 ? L ("VOICES") : L ("VOICE")), r, juce::Justification::centred);
     };
     voicesBtn.onClick = [this]
     {
@@ -230,7 +316,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         proc.undo.beginNewTransaction();
         prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) v)); prm->endChangeGesture();
     };
-    voicesBtn.setTooltip (juce::String::fromUTF8 ("Nombre de voix du doubler (clic pour changer)"));
+    voicesBtn.setTooltip (tt ("Doubler voice count (click to change)", "Nombre de voix du doubler (clic pour changer)"));
 
     auto waveIcon = [] (bool shelf) { return [shelf] (juce::Graphics& g, juce::Rectangle<float> r)
     {
@@ -243,8 +329,8 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     dynBtn.setClickingTogglesState (true); shelfBtn.setClickingTogglesState (true);
     dynAttach = std::make_unique<juce::ButtonParameterAttachment> (*pr.apvts.getParameter (pid::deqDynamic), dynBtn, &pr.undo);
     shelfAttach = std::make_unique<juce::ButtonParameterAttachment> (*pr.apvts.getParameter (pid::deq3Shelf), shelfBtn, &pr.undo);
-    dynBtn.setTooltip (juce::String::fromUTF8 ("Mode dynamique : l'EQ n'agit que quand c'est nécessaire"));
-    shelfBtn.setTooltip (juce::String::fromUTF8 ("Bande d'air en plateau (sinon en cloche)"));
+    dynBtn.setTooltip (tt ("Dynamic mode: the EQ only acts when needed", "Mode dynamique : l'EQ n'agit que quand c'est nécessaire"));
+    shelfBtn.setTooltip (tt ("Shelf air band (otherwise bell)", "Bande d'air en plateau (sinon en cloche)"));
 
     settingsBtn.drawContent = [] (juce::Graphics& g, juce::Rectangle<float> r)
     {
@@ -262,13 +348,13 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         g.setColour (juce::Colour (0xff22262e)); g.fillEllipse (c.x - 4, c.y - 4, 8, 8);
     };
     settingsBtn.onClick = [this] { showSettingsMenu(); };
-    settingsBtn.setTooltip (juce::String::fromUTF8 ("Réglages : qualité, taille de l'interface"));
+    settingsBtn.setTooltip (tt ("Settings: quality, interface size, language", "Réglages : qualité, taille de l'interface"));
 
     osBtn.drawContent = [this] (juce::Graphics& g, juce::Rectangle<float> r)
     {
         const int os = (int) proc.apvts.getRawParameterValue (pid::oversampling)->load();
         g.setFont (font (17.0f, W::medium)); g.setColour (juce::Colour (0xffc8cedb));
-        g.drawText (juce::String::fromUTF8 ("⇄  OVERSAMPLING:"), r, juce::Justification::centredLeft);
+        g.drawText (tr ("⇄  OVERSAMPLING:", "⇄  SURÉCHANT. :"), r, juce::Justification::centredLeft);
         g.setFont (font (17.0f, W::bold));
         neonText (g, t2f::osChoices[os], r.withTrimmedLeft (162), juce::Justification::centredLeft, col::cyan);
     };
@@ -278,7 +364,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
         const int os = (juce::roundToInt (prm->convertFrom0to1 (prm->getValue())) + 1) % 4;
         prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) os)); prm->endChangeGesture();
     };
-    osBtn.setTooltip (juce::String::fromUTF8 ("Qualité de la saturation (clic pour changer) : 4X recommandé"));
+    osBtn.setTooltip (tt ("Saturation quality (click to change): 4X recommended", "Qualité de la saturation (clic pour changer) : 4X recommandé"));
 
     osBtn.flat = true;   // pas de fond : simple texte cliquable
 
@@ -291,6 +377,7 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     setResizeLimits ((int) (baseW * 0.4f), (int) (baseH * 0.4f), baseW, baseH);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH);
     uiScale = juce::jlimit (0.4f, 1.0f, (float) (double) proc.apvts.state.getProperty ("uiScale", 0.65));
+    langIndex() = juce::jlimit (0, 1, (int) proc.apvts.state.getProperty ("lang", langIndex().load()));
     setSize ((int) (baseW * uiScale), (int) (baseH * uiScale));
 
     gl.setComponentPaintingEnabled (true);
@@ -314,6 +401,15 @@ void T2FMasterMixEditor::mouseDown (const juce::MouseEvent&)
 {
     // chaque nouveau geste devient une étape distincte d'annulation
     proc.undo.beginNewTransaction();
+}
+
+void T2FMasterMixEditor::setLanguage (int l)
+{
+    langIndex() = l;
+    proc.apvts.state.setProperty ("lang", l, nullptr);
+    background.repaint();
+    root.repaint();
+    aiPanel.repaint();
 }
 
 void T2FMasterMixEditor::setUiScale (float s)
@@ -459,13 +555,17 @@ void T2FMasterMixEditor::showSettingsMenu()
 {
     juce::PopupMenu m, os, size;
     const int cur = (int) proc.apvts.getRawParameterValue (pid::oversampling)->load();
-    for (int i = 0; i < 4; ++i) os.addItem (10 + i, t2f::osChoices[i] + (i == 2 ? juce::String::fromUTF8 ("  (recommandé)") : juce::String()), true, cur == i);
+    for (int i = 0; i < 4; ++i) os.addItem (10 + i, t2f::osChoices[i] + (i == 2 ? tr ("  (recommended)", "  (recommandé)") : juce::String()), true, cur == i);
     for (int pct : { 50, 65, 80, 100 }) size.addItem (100 + pct, juce::String (pct) + " %", true, std::abs (uiScale * 100 - pct) < 1);
-    m.addSectionHeader ("T2F MASTER MIX v1.7");
-    m.addSubMenu (juce::String::fromUTF8 ("Qualité (sur-échantillonnage)"), os);
-    m.addSubMenu ("Taille de l'interface", size);
+    m.addSectionHeader ("T2F MASTER MIX v2.0");
+    m.addSubMenu (tr ("Quality (oversampling)", "Qualité (sur-échantillonnage)"), os);
+    m.addSubMenu (tr ("Interface size", "Taille de l'interface"), size);
+    juce::PopupMenu lang;
+    lang.addItem (200, juce::String::fromUTF8 ("Français"), true, ! isEnglish());
+    lang.addItem (201, "English", true, isEnglish());
+    m.addSubMenu ("Langue / Language", lang);
     m.addSeparator();
-    m.addItem (1, juce::String::fromUTF8 ("Latence actuelle : ") + juce::String (proc.getTotalLatency() * 1000.0 / std::max (1.0, proc.getCurrentSampleRate()), 1) + " ms", false, false);
+    m.addItem (1, tr ("Current latency: ", "Latence actuelle : ") + juce::String (proc.getTotalLatency() * 1000.0 / std::max (1.0, proc.getCurrentSampleRate()), 1) + " ms", false, false);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&settingsBtn), [this] (int r)
     {
         if (r >= 10 && r < 14)
@@ -473,6 +573,7 @@ void T2FMasterMixEditor::showSettingsMenu()
             auto* prm = proc.apvts.getParameter (pid::oversampling);
             prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) (r - 10))); prm->endChangeGesture();
         }
+        else if (r == 200 || r == 201) setLanguage (r - 200);
         else if (r > 100) setUiScale ((float) (r - 100) / 100.0f);
     });
 }
@@ -503,10 +604,17 @@ void T2FMasterMixEditor::Overlay::paint (juce::Graphics& g)
     g.setColour (gr > 0.2f ? col::pink : col::label);
     g.drawText ("GR " + juce::String (-gr, 1) + " dB", juce::Rectangle<float> (380, 969, 160, 18), juce::Justification::centredRight);
 
+    // étiquettes des potards du compresseur
+    g.setFont (font (13.0f, W::condensed)); g.setColour (col::label);
+    {
+        const char* cl[4][2] = { { "RATIO", "RATIO" }, { "ATTACK", "ATTAQUE" }, { "RELEASE", "RELÂCHE" }, { "MIX", "MIX" } };
+        const float cx[4] = { 240, 325, 410, 495 };
+        for (int i = 0; i < 4; ++i) g.drawText (tr (cl[i][0], cl[i][1]), juce::Rectangle<float> (cx[i] - 42, 1110, 84, 16), juce::Justification::centred);
+    }
     // latence réelle
     g.setFont (font (17.0f, W::medium));
     g.setColour (juce::Colour (0xffc8cedb));
-    g.drawText (juce::String::fromUTF8 ("◷  LATENCY:"), juce::Rectangle<float> (1532, 1104, 120, 28), juce::Justification::centredLeft);
+    g.drawText (tr ("◷  LATENCY:", "◷  LATENCE :"), juce::Rectangle<float> (1532, 1104, 120, 28), juce::Justification::centredLeft);
     g.setFont (font (17.0f, W::bold));
     neonText (g, juce::String (p.getTotalLatency() * 1000.0 / std::max (1.0, p.getCurrentSampleRate()), 1) + " ms",
               juce::Rectangle<float> (1650, 1104, 80, 28), juce::Justification::centredLeft, col::cyan);
@@ -544,7 +652,7 @@ void T2FMasterMixEditor::updateLicenseButton()
         licenseBtn.drawContent = [] (juce::Graphics& g, juce::Rectangle<float> r)
         {
             g.setFont (font (16.0f, W::semibold));
-            neonText (g, juce::String::fromUTF8 ("VERSION GRATUITE"), r, juce::Justification::centredLeft, col::cyan, 0.7f);
+            neonText (g, tr ("FREE VERSION", "VERSION GRATUITE"), r, juce::Justification::centredLeft, col::cyan, 0.7f);
         };
         licenseBtn.repaint();
         return;
@@ -660,6 +768,15 @@ namespace
     constexpr int colXs[5] = { 30, 407, 784, 1161, 1538 };
     constexpr int colW = 355;
     const juce::Colour colAccent[5] = { juce::Colour (0xff3fe0e6), juce::Colour (0xffb06cff), juce::Colour (0xff3aa8ff), juce::Colour (0xffffa53a), juce::Colour (0xffff4fc4) };
+    // colonnes 5..7 (page 2) : tape stop, auto-pan, refrain — dessinées aux places 0..2
+    inline int colX (int c) { return colXs[c < 5 ? c : c - 5]; }
+    inline juce::Colour accentOf (int c)
+    {
+        static const juce::Colour extra[3] = { juce::Colour (0xffffd84a), juce::Colour (0xff5ef2a0), juce::Colour (0xffe8ecf4) };
+        return c < 5 ? colAccent[juce::jlimit (0, 4, c)] : extra[juce::jlimit (0, 2, c - 5)];
+    }
+    // « ANGLAIS|FRANÇAIS » → texte de la langue choisie
+    inline juce::String bi (const juce::String& s) { const int i = s.indexOfChar ('|'); return i < 0 ? s : (t2f::ui::isEnglish() ? s.substring (0, i) : s.substring (i + 1)); }
 }
 
 T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
@@ -667,63 +784,74 @@ T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
     auto& s = ed.proc.apvts;
     // potards : colonne, centre x relatif, centre y (maquette)
     kspec = {
-        { pid::bvDecay,  "TAILLE",  0, 0 }, { pid::bvTone,  "COULEUR", 0, 1 }, { pid::bvLevel, "VOLUME", 0, 2 },
-        { pid::rvReverb, juce::String::fromUTF8 ("RÉVERB"), 1, 3 }, { pid::rvLevel, "VOLUME", 1, 4 },
-        { pid::ecFeedback, "FEEDBACK", 2, 0 }, { pid::ecLevel, "VOLUME", 2, 1 }, { pid::ecTimeMs, "TEMPS LIBRE", 2, 2 },
-        { pid::ecLowCut, "COUPE-BAS", 2, 5 }, { pid::ecHighCut, "COUPE-HAUT", 2, 6 },
-        { pid::stRepeats, juce::String::fromUTF8 ("RÉPÉTITIONS"), 3, 0 }, { pid::stDecay, "FEEDBACK", 3, 1 }, { pid::stLevel, "VOLUME", 3, 2 },
-        { pid::aiAmount, juce::String::fromUTF8 ("INTENSITÉ"), -1, 0 },
+        { pid::bvDecay,  "SIZE|TAILLE",  0, 0 }, { pid::bvTone,  "TONE|COULEUR", 0, 1 }, { pid::bvLevel, "LEVEL|VOLUME", 0, 2 },
+        { pid::rvReverb, "REVERB|RÉVERB", 1, 3 }, { pid::rvLevel, "LEVEL|VOLUME", 1, 4 },
+        { pid::ecFeedback, "FEEDBACK|FEEDBACK", 2, 0 }, { pid::ecLevel, "LEVEL|VOLUME", 2, 1 }, { pid::ecTimeMs, "FREE TIME|TEMPS LIBRE", 2, 2 },
+        { pid::ecLowCut, "LOW CUT|COUPE-BAS", 2, 5 }, { pid::ecHighCut, "HIGH CUT|COUPE-HAUT", 2, 6 },
+        { pid::stRepeats, "REPEATS|RÉPÉTITIONS", 3, 0 }, { pid::stDecay, "FEEDBACK|FEEDBACK", 3, 1 }, { pid::stLevel, "LEVEL|VOLUME", 3, 2 },
+        // page 2 : TAPE STOP (5), AUTO-PAN (6), REFRAIN (7)
+        { pid::tsCurve, "CURVE|COURBE", 5, 7 }, { pid::panDepth, "DEPTH|PROFONDEUR", 6, 7 },
+        { pid::refSpread, "+ SPREAD|+ VOIX", 7, 0 }, { pid::refReverb, "+ REVERB|+ RÉVERB", 7, 1 }, { pid::refWidth, "+ WIDTH|+ ESPACE", 7, 2 },
+        { pid::refAir, "+ AIR|+ AIR", 7, 5 }, { pid::refDrive, "+ DRIVE|+ SATURATION", 7, 6 },
+        { pid::aiAmount, "INTENSITY|INTENSITÉ", -1, 0 },
     };
     for (auto& k : kspec)
     {
         auto* kn = knobs.add (new ImageKnob (s, k.id, knobImage (k.id == pid::aiAmount ? kBig : kSmall), ImageKnob::Ring::neon));
-        if (k.col >= 0) kn->setAccent (colAccent[k.col]);
+        if (k.col >= 0) kn->setAccent (accentOf (k.col));
         kn->onGestureStart = [this] { ed.proc.undo.beginNewTransaction(); };
         addAndMakeVisible (kn);
     }
     auto pick = [&] (const char* id, int c, int row)
     {
-        pickerSpec.push_back ({ id, { colXs[c] + 112, Yi (626.0f + row * 56.0f) - 20, 225, 40 } });
-        addAndMakeVisible (pickers.add (new ChoicePicker (s, id, colAccent[c])));
+        pickerSpec.push_back ({ id, { colX (c) + 112, Yi (626.0f + row * 56.0f) - 20, 225, 40 } });
+        pickerCol.push_back (c);
+        addAndMakeVisible (pickers.add (new ChoicePicker (s, id, accentOf (c))));
     };
+    pick (pid::tsLen, 5, 0);
+    pick (pid::panDiv, 6, 0);
     pick (pid::bvMode, 0, 0);   pick (pid::bvLength, 0, 1);
     pick (pid::rvMode, 1, 0);   pick (pid::rvLength, 1, 1); pick (pid::rvPosition, 1, 2);
     pick (pid::ecMode, 2, 0);   pick (pid::ecStyle, 2, 1);  pick (pid::ecDiv, 2, 2);
     pick (pid::stTarget, 3, 0); pick (pid::stDiv, 3, 1);    pick (pid::stFx, 3, 2);
     pickerSpec.push_back ({ pid::aiRate, { 690, Yi (232.0f), 366, 46 } });
+    pickerCol.push_back (-1);
     addAndMakeVisible (pickers.add (new ChoicePicker (s, pid::aiRate, col::cyan)));
 
-    auto chk = [&] (const char* id, const juce::String& cap, juce::Rectangle<int> r, NeonCheck::Style stl, juce::Colour a, float size, bool title)
+    auto chk = [&] (const char* id, const juce::String& cap, juce::Rectangle<int> r, NeonCheck::Style stl, juce::Colour a, float size, bool title, int colNo = -1)
     {
         checkRects.push_back (r);
+        checkCol.push_back (colNo);
         auto* c = checks.add (new NeonCheck (s, id, cap, stl));
         c->accent = a; c->textSize = size; c->titleStyle = title;
         addAndMakeVisible (c);
     };
-    chk (pid::aiOn, juce::String::fromUTF8 ("ACTIVER AI FX"), { 47, Yi (255.0f) - 18, 300, 36 }, NeonCheck::Style::toggle, col::pink, 21.0f, false);
-    const char* titles[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER" };
+    chk (pid::aiOn, "ENABLE AI FX", { 47, Yi (255.0f) - 18, 300, 36 }, NeonCheck::Style::toggle, col::pink, 21.0f, false);
+    const char* titles[] = { "BACKVERB", "REVERSE", "ECHO", "STUTTER" };
     const char* ids[] = { pid::bvOn, pid::rvOn, pid::ecOn, pid::stOn };
     for (int c = 0; c < 4; ++c)
-        chk (ids[c], juce::String::fromUTF8 (titles[c]), { colXs[c] + 18, Yi (555.0f) - 18, 196, 36 }, NeonCheck::Style::check, colAccent[c], 24.0f, true);
-    const char* trigIds[] = { pid::bvTrig, pid::rvTrig, pid::ecTrig, pid::stTrig, pid::radioTrig };
-    for (int c = 0; c < 5; ++c)
+        chk (ids[c], titles[c], { colXs[c] + 18, Yi (555.0f) - 18, 196, 36 }, NeonCheck::Style::check, colAccent[c], 24.0f, true, c);
+    chk (pid::panOn, "AUTO-PAN", { colX (6) + 18, Yi (555.0f) - 18, 196, 36 }, NeonCheck::Style::check, accentOf (6), 24.0f, true, 6);
+    const char* trigIds[] = { pid::bvTrig, pid::rvTrig, pid::ecTrig, pid::stTrig, pid::radioTrig, pid::tsTrig, pid::panTrig, pid::refTrig };
+    for (int c = 0; c < 8; ++c)
     {
-        auto* b = trig.add (new ParamPill (s, trigIds[c], juce::String::fromUTF8 ("DÉCLENCHER")));
-        b->accent = colAccent[c];
-        b->setTooltip (juce::String::fromUTF8 ("Allume ce bouton (ou dessine son automation) là où tu veux l'effet : "
-                                               "il tombe sur la phrase qui commence ou finit dans la zone allumée, même si la case de l'effet est décochée."));
+        auto* b = trig.add (new ParamPill (s, trigIds[c], "TRIGGER"));
+        b->accent = accentOf (c);
+        b->setTooltip (tt ("Turn it on (or draw its automation) where you want the effect. It also works when the effect's box is unticked.",
+                           "Allume ce bouton (ou dessine son automation) là où tu veux l'effet. Marche même si la case de l'effet est décochée."));
         addAndMakeVisible (b);
     }
 
     // ---- page RADIO
     radioCheck = std::make_unique<NeonCheck> (s, pid::radioOn, "RADIO", NeonCheck::Style::check);
     radioCheck->accent = colAccent[4]; radioCheck->textSize = 24.0f; radioCheck->titleStyle = true;
-    radioCheck->setTooltip (juce::String::fromUTF8 ("Coché : la voix radio sur tout le morceau. Pour certains passages seulement, utilise DÉCLENCHER. Marche même sans ACTIVER AI FX."));
+    radioCheck->setTooltip (tt ("Ticked: radio voice on the whole song. For some parts only, use TRIGGER or the FX TRACK. Works even without ENABLE AI FX.",
+                                "Coché : la voix radio sur tout le morceau. Pour certains passages seulement, utilise DÉCLENCHER ou la PISTE FX. Marche même sans ACTIVER AI FX."));
     addAndMakeVisible (*radioCheck);
     radioPicker = std::make_unique<ChoicePicker> (s, pid::radioType, colAccent[4]);
     addAndMakeVisible (*radioPicker);
     radioKnobIds = { pid::radioMix, pid::radioDrive, pid::radioNoise };
-    radioKnobLabels = { "DOSAGE", "SATURATION", "BRUIT" };
+    radioKnobLabels = { "AMOUNT|DOSAGE", "DRIVE|SATURATION", "NOISE|BRUIT" };
     for (auto& id : radioKnobIds)
     {
         auto* kn = radioKnobs.add (new ImageKnob (s, id, knobImage (kSmall), ImageKnob::Ring::neon));
@@ -736,6 +864,7 @@ T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
     trackView = std::make_unique<FxTrackView> (ed.proc.fxTrack);
     addAndMakeVisible (*trackView);
     tabTrack.accent = col::pink; tabDetect.accent = col::cyan;
+    radioCheck->setName ("radio");
     for (auto* b : { &tabTrack, &tabDetect, &followBtn, &zoomOut, &zoomIn, &clearBtn }) addAndMakeVisible (b);
     tabTrack.onClick = [this] { setPage (0); };
     tabDetect.onClick = [this] { setPage (1); };
@@ -745,16 +874,22 @@ T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
     zoomIn.onClick = [this] { trackView->zoom (1.0 / 1.4); };
     clearBtn.onClick = [this]
     {
-        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, juce::String::fromUTF8 ("PISTE FX"),
-            juce::String::fromUTF8 ("Effacer tous les blocs d'effets de la piste ?"), "Effacer", "Annuler", this,
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, tr ("FX TRACK", "PISTE FX"),
+            tr ("Clear every effect block from the track?", "Effacer tous les blocs d'effets de la piste ?"), tr ("Clear", "Effacer"), tr ("Cancel", "Annuler"), this,
             juce::ModalCallbackFunction::create ([this] (int r) { if (r == 1) trackView->clearAll(); }));
     };
-    tabTrack.setTooltip (juce::String::fromUTF8 ("Pose tes effets sur les mesures du morceau : le plugin les déclenche pendant la lecture"));
-    followBtn.setTooltip (juce::String::fromUTF8 ("La piste suit la tête de lecture"));
+    tabTrack.setTooltip (tt ("Draw your effects on the song's bars: the plugin triggers them during playback", "Pose tes effets sur les mesures du morceau : le plugin les déclenche pendant la lecture"));
+    followBtn.setTooltip (tt ("The track follows the playhead", "La piste suit la tête de lecture"));
     setPage (0);
-    chk (pid::ecSync, "SYNC TEMPO", { colXs[2] + 23, Yi (785.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
-    chk (pid::ecPingPong, "PING-PONG", { colXs[2] + 190, Yi (785.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
-    chk (pid::ecDuck, "DUCKING", { colXs[2] + 23, Yi (814.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false);
+    chk (pid::ecSync, "SYNC TEMPO", { colXs[2] + 23, Yi (785.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false, 2);
+    chk (pid::ecPingPong, "PING-PONG", { colXs[2] + 190, Yi (785.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false, 2);
+    chk (pid::ecDuck, "DUCKING", { colXs[2] + 23, Yi (814.0f) - 14, 160, 28 }, NeonCheck::Style::check, colAccent[2], 18.0f, false, 2);
+    // onglets des colonnes : effets voix / tape stop, auto-pan, refrain
+    tabVoice.accent = col::cyan; tabCreative.accent = juce::Colour (0xffffd84a);
+    for (auto* b : { &tabVoice, &tabCreative }) addAndMakeVisible (b);
+    tabVoice.onClick = [this] { setColPage (0); };
+    tabCreative.onClick = [this] { setColPage (1); };
+    setColPage (0);
     juce::ignoreUnused (closeBtn);
 }
 
@@ -762,28 +897,45 @@ void T2FMasterMixEditor::AiFxPanel::resized()
 {
     // positions des potards (centre x relatif à la colonne, centre y de la maquette)
     struct Pos { float x, y; };
-    const Pos slots[7] = { { 63, 880 }, { 178, 880 }, { 293, 880 }, { 120, 880 }, { 235, 880 }, { 120, 1032 }, { 235, 1032 } };
+    const Pos slots[8] = { { 63, 880 }, { 178, 880 }, { 293, 880 }, { 120, 880 }, { 235, 880 }, { 120, 1032 }, { 235, 1032 }, { 178, 880 } };
     for (int i = 0; i < (int) kspec.size(); ++i)
     {
         auto& k = kspec[(size_t) i];
         if (k.col < 0) { const int d = 152; knobs[i]->setBounds (1305 - d / 2, Yi (235.0f) - d / 2, d, d); continue; }
         auto p = slots[k.row];
         const int d = 100;
-        knobs[i]->setBounds (colXs[k.col] + juce::roundToInt (p.x) - d / 2, Yi (p.y) - d / 2, d, d);
+        knobs[i]->setBounds (colX (k.col) + juce::roundToInt (p.x) - d / 2, Yi (p.y) - d / 2, d, d);
     }
     for (int i = 0; i < pickers.size(); ++i) pickers[i]->setBounds (pickerSpec[(size_t) i].second);
     for (int i = 0; i < checks.size(); ++i) checks[i]->setBounds (checkRects[(size_t) i]);
-    trackView->setBounds (47, Yi (348.0f), 1834, Yi (452.0f) - Yi (348.0f));
-    tabTrack.setBounds (47, Yi (322.0f) - 15, 130, 30);
-    tabDetect.setBounds (185, Yi (322.0f) - 15, 150, 30);
-    clearBtn.setBounds (1881 - 140, Yi (322.0f) - 15, 140, 30);
-    zoomIn.setBounds (1881 - 140 - 46, Yi (322.0f) - 15, 38, 30);
-    zoomOut.setBounds (1881 - 140 - 92, Yi (322.0f) - 15, 38, 30);
-    followBtn.setBounds (1881 - 140 - 92 - 108, Yi (322.0f) - 15, 100, 30);
-    for (int c = 0; c < trig.size(); ++c) trig[c]->setBounds (colXs[c] + 218, Yi (555.0f) - 17, 122, 34);
+    trackView->setBounds (47, Yi (340.0f), 1834, Yi (482.0f) - Yi (340.0f));
+    tabTrack.setBounds (47, Yi (318.0f) - 14, 140, 28);
+    tabDetect.setBounds (195, Yi (318.0f) - 14, 160, 28);
+    clearBtn.setBounds (1881 - 150, Yi (318.0f) - 14, 150, 28);
+    zoomIn.setBounds (1881 - 150 - 46, Yi (318.0f) - 14, 38, 28);
+    zoomOut.setBounds (1881 - 150 - 92, Yi (318.0f) - 14, 38, 28);
+    followBtn.setBounds (1881 - 150 - 92 - 118, Yi (318.0f) - 14, 110, 28);
+    for (int c = 0; c < trig.size(); ++c) trig[c]->setBounds (colX (c) + 218, Yi (555.0f) - 17, 122, 34);
+    tabVoice.setBounds (30, Yi (491.0f), 170, 26);
+    tabCreative.setBounds (208, Yi (491.0f), 360, 26);
     radioCheck->setBounds (colXs[4] + 18, Yi (555.0f) - 18, 196, 36);
     radioPicker->setBounds (colXs[4] + 112, Yi (626.0f) - 20, 225, 40);
     for (int i = 0; i < radioKnobs.size(); ++i) radioKnobs[i]->setBounds (colXs[4] + juce::roundToInt (slots[i].x) - 50, Yi (880.0f) - 50, 100, 100);
+}
+
+void T2FMasterMixEditor::AiFxPanel::setColPage (int p)
+{
+    colPage = p;
+    auto onPage = [p] (int c) { return c < 0 || (p == 0 ? c < 5 : c >= 5); };
+    for (int i = 0; i < (int) kspec.size(); ++i) knobs[i]->setVisible (onPage (kspec[(size_t) i].col));
+    for (int i = 0; i < pickers.size(); ++i) pickers[i]->setVisible (onPage (pickerCol[(size_t) i]));
+    for (int i = 0; i < checks.size(); ++i) checks[i]->setVisible (onPage (checkCol[(size_t) i]));
+    for (int c = 0; c < trig.size(); ++c) trig[c]->setVisible (onPage (c));
+    radioCheck->setVisible (p == 0); radioPicker->setVisible (p == 0);
+    for (auto* k : radioKnobs) k->setVisible (p == 0);
+    tabVoice.lit = p == 0; tabCreative.lit = p == 1;
+    tabVoice.repaint(); tabCreative.repaint();
+    repaint();
 }
 
 void T2FMasterMixEditor::AiFxPanel::setPage (int p)
@@ -819,19 +971,19 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         g.drawText ("AI FX", juce::Rectangle<float> (47, Y (166), 170, 52), juce::Justification::centredLeft);
     }
     g.setFont (font (22.0f, W::medium)); g.setColour (col::text);
-    g.drawText (juce::String::fromUTF8 ("EFFETS AUTOMATIQUES  •  l'IA repère les phrases et place les effets au bon endroit"),
+    g.drawText (tr ("AUTOMATIC EFFECTS  •  the AI finds your phrases and places effects at the right spot", "EFFETS AUTOMATIQUES  •  l'IA repère les phrases et place les effets au bon endroit"),
                 juce::Rectangle<float> (182, Y (172), 1100, 32), juce::Justification::centredLeft);
     g.setFont (font (20.0f, W::semibold)); g.setColour (col::label);
-    g.drawText (juce::String::fromUTF8 ("FRÉQUENCE :"), juce::Rectangle<float> (520, Y (255) - 16, 160, 32), juce::Justification::centredRight);
+    g.drawText (tr ("FREQUENCY:", "FRÉQUENCE :"), juce::Rectangle<float> (520, Y (255) - 16, 160, 32), juce::Justification::centredRight);
     g.setFont (font (21.0f, W::semibold)); g.setColour (col::text);
-    g.drawText (juce::String::fromUTF8 ("INTENSITÉ"), juce::Rectangle<float> (1385, Y (235) - 16, 200, 32), juce::Justification::centredLeft);
+    g.drawText (tr ("INTENSITY", "INTENSITÉ"), juce::Rectangle<float> (1385, Y (235) - 16, 200, 32), juce::Justification::centredLeft);
 
     g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (47, Y (306), 1834, 1.2f));
     g.setFont (font (20.0f, W::semibold)); g.setColour (col::label);
     // ---- affichage des phrases et des effets placés (onglet DÉTECTION IA)
     if (page == 1)
     {
-        const juce::Rectangle<float> wb (47, Y (351), 1834, Y (447) - Y (351));
+        const juce::Rectangle<float> wb (47, Y (342), 1834, Y (480) - Y (342));
         g.setColour (juce::Colour (0xff10141b)); g.fillRoundedRectangle (wb, 10.0f);
         g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (wb, 10.0f, 1.0f);
         t2f::dsp::AiFx::Display d;
@@ -848,7 +1000,7 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (juce::Rectangle<float> (wb.getX() + 6, cy, wb.getWidth() - 12, 1.0f));
         // couleur de chaque colonne de pixels selon les effets
         const int W = (int) wb.getWidth();
-        const juce::String names[4] = { "[BACKVERB]", "[REVERSE]", juce::String::fromUTF8 ("[ÉCHO]"), "[STUTTER]" };
+        const juce::String names[4] = { "[BACKVERB]", "[REVERSE]", tr ("[ECHO]", "[ÉCHO]"), "[STUTTER]" };
         std::vector<int> typeAt ((size_t) W, -1);
         for (auto& m : d.marks)
         {
@@ -899,59 +1051,90 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
             juce::Path tri; tri.addTriangle (xp - 8, wb.getY() - 8, xp + 8, wb.getY() - 8, xp, wb.getY() + 4);
             g.setColour (juce::Colours::white); g.fillPath (tri);
             g.setFont (font (14.0f, W::semibold)); g.setColour (col::dim);
-            g.drawText (juce::String::fromUTF8 ("À VENIR (l'IA prépare)"), juce::Rectangle<float> (xp + 10, wb.getBottom() - 22, 260, 18), juce::Justification::centredLeft);
+            g.drawText (tr ("COMING UP (AI is preparing)", "À VENIR (l'IA prépare)"), juce::Rectangle<float> (xp + 10, wb.getBottom() - 22, 260, 18), juce::Justification::centredLeft);
         }
         if (! any || ! ed.proc.apvts.getRawParameterValue (pid::aiOn)->load())
         {
             g.setFont (font (17.0f, W::medium)); g.setColour (col::dim);
-            g.drawText (juce::String::fromUTF8 ("Active AI FX et lance la lecture : les effets placés par l'IA s'affichent ici"), wb, juce::Justification::centred);
+            g.drawText (tr ("Turn on AI FX and press play: the effects placed by the AI show up here", "Active AI FX et lance la lecture : les effets placés par l'IA s'affichent ici"), wb, juce::Justification::centred);
         }
     }
-    g.setFont (font (16.0f, W::medium)); g.setColour (col::dim);
-    g.drawText (juce::String::fromUTF8 ("Pour le mixage : ajoute 2 s de latence (compensée par ton logiciel). Coupé en LIVE MONITOR."),
-                juce::Rectangle<float> (47, Y (456), 1100, 22), juce::Justification::centredLeft);
 
+    // ---- colonnes : page 0 = 5 effets voix, page 1 = tape stop / auto-pan / refrain (+ aide)
     {
-    // ---- les 5 colonnes
-    static const char* subs[] = { "réverb inversée qui monte avant la phrase", "le mot rejoué à l'envers",
-                                  "écho au tempo sur la fin de phrase", "voix hachée « c-c-c-c'est »",
-                                  "ta voix dans un poste : radio, téléphone…" };
-    static const char* labels[5][3] = { { "MODE", "LONGUEUR", "" }, { "MODE", "LONGUEUR", "POSITION" },
-                                        { "MODE", "STYLE", "DIVISION" }, { "CIBLE", "DIVISION", "FX" }, { "TYPE", "", "" } };
-    for (int c = 0; c < 5; ++c)
-    {
-        const auto a = colAccent[c];
-        const juce::Rectangle<float> cb ((float) colXs[c], Y (519), (float) colW, Y (1114) - Y (519));
-        juce::ColourGradient fill (a.withAlpha (0.20f).overlaidWith (juce::Colour (0x00000000)), 0, cb.getY(), a.withAlpha (0.07f), 0, cb.getBottom(), false);
-        g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (cb, 18.0f);
-        g.setGradientFill (fill); g.fillRoundedRectangle (cb, 18.0f);
-        neonBox (g, cb, 18.0f, a, 0.85f);
-        g.setFont (font (17.0f, W::medium)); g.setColour (col::label);
-        g.drawFittedText (juce::String::fromUTF8 (subs[c]), juce::Rectangle<float> (cb.getX() + 20, Y (581) - 11, colW - 34, 22).toNearestInt(), juce::Justification::centredLeft, 1, 0.85f);
-        g.setFont (font (18.0f, W::medium)); g.setColour (col::label);
-        for (int r = 0; r < 3; ++r)
-            if (*labels[c][r]) g.drawText (juce::String::fromUTF8 (labels[c][r]), juce::Rectangle<float> (cb.getX() + 20, Y (626.0f + r * 56.0f) - 16, 92, 32), juce::Justification::centredLeft);
-    }
-    // étiquettes et valeurs des potards
-    for (int i = 0; i < (int) kspec.size(); ++i)
-    {
-        const auto& k = kspec[(size_t) i];
-        if (k.col < 0) continue;
-        const auto b = knobs[i]->getBounds().toFloat();
-        g.setFont (font (19.0f, W::semibold)); g.setColour (col::text);
-        g.drawText (k.label, juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() - 6, 160, 22), juce::Justification::centred);
-        g.setFont (font (19.0f, W::semibold)); g.setColour (colAccent[k.col]);
-        g.drawText (ed.proc.apvts.getParameter (k.id)->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 15, 160, 22), juce::Justification::centred);
-    }
-
-    }
-    for (int i = 0; i < radioKnobs.size(); ++i)
-    {
-        const auto b = radioKnobs[i]->getBounds().toFloat();
-        g.setFont (font (19.0f, W::semibold)); g.setColour (col::text);
-        g.drawText (radioKnobLabels[i], juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() - 6, 160, 22), juce::Justification::centred);
-        g.setColour (colAccent[4]);
-        g.drawText (ed.proc.apvts.getParameter (radioKnobIds[i])->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 15, 160, 22), juce::Justification::centred);
+        static const char* subs[8] = {
+            "reverse reverb rising before the phrase|réverb inversée qui monte avant la phrase",
+            "the word played backwards|le mot rejoué à l'envers",
+            "tempo echo on the end of the phrase|écho au tempo sur la fin de phrase",
+            "chopped voice « c-c-c-c'mon »|voix hachée « c-c-c-c'est »",
+            "your voice through a radio, phone…|ta voix dans un poste : radio, téléphone…",
+            "playback slows down to a stop|la lecture ralentit jusqu'à l'arrêt",
+            "rhythmic left-right panning|panoramique gauche-droite au tempo",
+            "the voice opens up in the chorus|la voix s'ouvre dans le refrain" };
+        static const char* labels[8][3] = { { "MODE|MODE", "LENGTH|LONGUEUR", "" }, { "MODE|MODE", "LENGTH|LONGUEUR", "POSITION|POSITION" },
+                                            { "MODE|MODE", "STYLE|STYLE", "DIVISION|DIVISION" }, { "TARGET|CIBLE", "DIVISION|DIVISION", "FX|FX" }, { "TYPE|TYPE", "", "" },
+                                            { "LENGTH|LONGUEUR", "", "" }, { "DIVISION|DIVISION", "", "" }, { "", "", "" } };
+        const int c0 = colPage == 0 ? 0 : 5, c1 = colPage == 0 ? 5 : 8;
+        for (int c = c0; c < c1; ++c)
+        {
+            const auto a = accentOf (c);
+            const juce::Rectangle<float> cb ((float) colX (c), Y (519), (float) colW, Y (1114) - Y (519));
+            juce::ColourGradient fill (a.withAlpha (0.20f).overlaidWith (juce::Colour (0x00000000)), 0, cb.getY(), a.withAlpha (0.07f), 0, cb.getBottom(), false);
+            g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (cb, 18.0f);
+            g.setGradientFill (fill); g.fillRoundedRectangle (cb, 18.0f);
+            neonBox (g, cb, 18.0f, a, 0.85f);
+            if (c == 5 || c == 7)   // titres sans case (effets posés à la main seulement)
+            {
+                g.setFont (font (24.0f, W::bold)); g.setColour (a);
+                g.drawText (c == 5 ? "TAPE STOP" : tr ("CHORUS", "REFRAIN"), juce::Rectangle<float> (cb.getX() + 22, Y (555.0f) - 18, 190, 36), juce::Justification::centredLeft);
+            }
+            g.setFont (font (17.0f, W::medium)); g.setColour (col::label);
+            g.drawFittedText (bi (juce::String::fromUTF8 (subs[c])), juce::Rectangle<float> (cb.getX() + 20, Y (581) - 11, colW - 34, 22).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+            g.setFont (font (18.0f, W::medium)); g.setColour (col::label);
+            for (int r = 0; r < 3; ++r)
+                if (*labels[c][r]) g.drawFittedText (bi (juce::String::fromUTF8 (labels[c][r])), juce::Rectangle<float> (cb.getX() + 20, Y (626.0f + r * 56.0f) - 16, 92, 32).toNearestInt(),
+                                                     juce::Justification::centredLeft, 1, 0.75f);
+        }
+        if (colPage == 1)
+        {
+            // aide : couplet / refrain et effets posés à la main
+            const juce::Rectangle<float> hb ((float) colXs[3], Y (519), (float) (colXs[4] + colW - colXs[3]), Y (1114) - Y (519));
+            g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (hb, 18.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (hb, 18.0f, 1.2f);
+            g.setFont (font (26.0f, W::bold)); g.setColour (col::text);
+            g.drawText (tr ("HOW IT WORKS", "MODE D'EMPLOI"), juce::Rectangle<float> (hb.getX() + 30, Y (560) - 18, hb.getWidth() - 60, 36), juce::Justification::centredLeft);
+            const juce::String help = tr (
+                "TAPE STOP: draw a TAPE STOP block on the FX TRACK (or turn TRIGGER on) just before a drop. The sound slows down to a stop, then stays silent until the end of the block.\n\n"
+                "AUTO-PAN: ticked, the AI pans the ends of phrases to the tempo. Blocks on the FX TRACK pan exactly where you want.\n\n"
+                "CHORUS: draw CHORUS blocks on the FX TRACK over your choruses. Outside = your normal settings (verse). Inside, the voice opens up smoothly (150 ms): "
+                "wider doubler, more reverb and space, more air and drive, by the amounts set with these knobs.",
+                "TAPE STOP : pose un bloc TAPE STOP sur la PISTE FX (ou allume DÉCLENCHER) juste avant un drop. Le son ralentit jusqu'à l'arrêt, puis reste muet jusqu'à la fin du bloc.\n\n"
+                "AUTO-PAN : coché, l'IA fait voyager les fins de phrases gauche-droite au tempo. Les blocs de la PISTE FX le placent exactement où tu veux.\n\n"
+                "REFRAIN : pose des blocs REFRAIN sur la PISTE FX sur tes refrains. En dehors = tes réglages normaux (couplet). Dedans, la voix s'ouvre en douceur (150 ms) : "
+                "doubleur plus large, plus de réverb et d'espace, plus d'air et de saturation, des quantités réglées avec ces potards.");
+            g.setFont (font (19.0f, W::medium)); g.setColour (col::label);
+            g.drawFittedText (help, hb.reduced (30, 0).withTrimmedTop (Y (590) - hb.getY()).withTrimmedBottom (20).toNearestInt(), juce::Justification::topLeft, 20, 0.9f);
+        }
+        // étiquettes et valeurs des potards
+        for (int i = 0; i < (int) kspec.size(); ++i)
+        {
+            const auto& k = kspec[(size_t) i];
+            if (k.col < 0 || ! knobs[i]->isVisible()) continue;
+            const auto b = knobs[i]->getBounds().toFloat();
+            g.setFont (font (19.0f, W::semibold)); g.setColour (col::text);
+            g.drawFittedText (bi (juce::String::fromUTF8 (k.label)), juce::Rectangle<float> (b.getCentreX() - 60, b.getBottom() - 6, 120, 22).toNearestInt(), juce::Justification::centred, 1, 0.75f);
+            g.setFont (font (19.0f, W::semibold)); g.setColour (accentOf (k.col));
+            g.drawText (ed.proc.apvts.getParameter (k.id)->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 15, 160, 22), juce::Justification::centred);
+        }
+        if (colPage == 0)
+            for (int i = 0; i < radioKnobs.size(); ++i)
+            {
+                const auto b = radioKnobs[i]->getBounds().toFloat();
+                g.setFont (font (19.0f, W::semibold)); g.setColour (col::text);
+                g.drawFittedText (bi (radioKnobLabels[i]), juce::Rectangle<float> (b.getCentreX() - 60, b.getBottom() - 6, 120, 22).toNearestInt(), juce::Justification::centred, 1, 0.75f);
+                g.setColour (colAccent[4]);
+                g.drawText (ed.proc.apvts.getParameter (radioKnobIds[i])->getCurrentValueAsText(), juce::Rectangle<float> (b.getCentreX() - 80, b.getBottom() + 15, 160, 22), juce::Justification::centred);
+            }
     }
     {
         // aide : effets à la main (à droite de l'intensité)
@@ -959,10 +1142,10 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff161a22)); g.fillRoundedRectangle (hb, 10.0f);
         g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (hb, 10.0f, 1.0f);
         g.setFont (font (17.0f, W::bold)); g.setColour (col::text);
-        g.drawText (juce::String::fromUTF8 ("EFFETS À LA MAIN"), hb.withHeight (30).translated (14, 6), juce::Justification::centredLeft);
+        g.drawText (tr ("MANUAL EFFECTS", "EFFETS À LA MAIN"), hb.withHeight (30).translated (14, 6), juce::Justification::centredLeft);
         g.setFont (font (15.0f, W::medium)); g.setColour (col::label);
-        g.drawFittedText (juce::String::fromUTF8 ("Glisse dans la PISTE FX pour poser un effet sur tes mesures, ou allume DÉCLENCHER. "
-                                                  "FRÉQUENCE « Manuel » : seulement tes effets."),
+        g.drawFittedText (tr ("Drag in the FX TRACK to put an effect on your bars, or turn TRIGGER on. FREQUENCY « Manual »: only your effects.",
+                              "Glisse dans la PISTE FX pour poser un effet sur tes mesures, ou allume DÉCLENCHER. FRÉQUENCE « Manuel » : seulement tes effets."),
                           hb.reduced (14, 0).withTrimmedTop (36).withTrimmedBottom (8).toNearestInt(), juce::Justification::topLeft, 4, 0.9f);
     }
     // ---- barre d'état
@@ -973,12 +1156,17 @@ void T2FMasterMixEditor::AiFxPanel::paint (juce::Graphics& g)
         const juce::String lat = juce::String (p.getTotalLatency() * 1000.0 / std::max (1.0, p.getCurrentSampleRate()), 1) + " ms";
         juce::AttributedString as;
         auto add = [&] (const juce::String& t, juce::Colour c) { as.append (t, font (16.0f, W::medium), c); };
-        add ("OVERSAMPLING : ", col::label); add (os, col::cyan); add ("   |   LATENCY : ", col::label); add (lat, col::cyan);
-        add ("  (COMPENSATED)   |   ", col::label);
+        add (tr ("OVERSAMPLING: ", "SURÉCHANTILLONNAGE : "), col::label); add (os, col::cyan); add (tr ("   |   LATENCY: ", "   |   LATENCE : "), col::label); add (lat, col::cyan);
+        add (tr ("  (COMPENSATED)   |   ", "  (COMPENSÉE)   |   "), col::label);
         add ("AUTO-GAIN", p.apvts.getRawParameterValue (pid::autoGain)->load() > 0.5f ? col::text : col::dim);
         add ("   |   ", col::label);
         add ("LIVE MONITOR", p.apvts.getRawParameterValue (pid::liveMonitor)->load() > 0.5f ? col::cyan : col::dim);
         as.setJustification (juce::Justification::centredRight);
         as.draw (g, juce::Rectangle<float> (900, Y (1141) - 12, 998, 24));
     }
+}
+
+std::unique_ptr<juce::Component> T2FMasterMixEditor::makePitchPanel (juce::AudioProcessorValueTreeState& s)
+{
+    return std::make_unique<PitchProPanel> (s);
 }

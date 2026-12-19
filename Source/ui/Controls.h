@@ -32,16 +32,18 @@ namespace t2f::ui
             g.fillRoundedRectangle (body, 6.0f);
             neonBox (g, body, 6.0f, col::cyan, 0.8f);
         }
-        void drawTooltip (juce::Graphics& g, const juce::String& text, int w, int h) override
+        void drawTooltip (juce::Graphics& g, const juce::String& textIn, int w, int h) override
         {
+            const auto text = pickLang (textIn);
             auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h);
             g.setColour (juce::Colour (0xf2161a22)); g.fillRoundedRectangle (r, 6.0f);
             g.setColour (col::cyan.withAlpha (0.5f)); g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
             g.setColour (col::text); g.setFont (font (15.0f, W::medium));
             g.drawFittedText (text, r.reduced (10, 6).toNearestInt(), juce::Justification::centredLeft, 6);
         }
-        juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> pos, juce::Rectangle<int> parent) override
+        juce::Rectangle<int> getTooltipBounds (const juce::String& textIn, juce::Point<int> pos, juce::Rectangle<int> parent) override
         {
+            const auto text = pickLang (textIn);
             const float tw = juce::GlyphArrangement::getStringWidth (font (15.0f), text);
             const int w = juce::jmin (380, 30 + (int) tw);
             const int lines = 1 + (int) (tw / 360.0f);
@@ -290,7 +292,7 @@ namespace t2f::ui
                 textX = tr.getRight() + 14.0f;
                 g.setColour (juce::Colour (0xffeef1f7));
                 g.setFont (font (textSize, W::semibold));
-                g.drawText (getButtonText(), juce::Rectangle<float> (textX, b.getY(), b.getRight() - textX, b.getHeight()), juce::Justification::centredLeft);
+                g.drawText (L (getButtonText()), juce::Rectangle<float> (textX, b.getY(), b.getRight() - textX, b.getHeight()), juce::Justification::centredLeft);
                 return;
             }
             if (style == Style::monitor)
@@ -326,12 +328,12 @@ namespace t2f::ui
             if (titleStyle)
             {
                 g.setFont (font (textSize, W::bold));
-                neonText (g, getButtonText(), tr, juce::Justification::centredLeft, accent, on ? 0.8f : 0.35f);
+                neonText (g, L (getButtonText()), tr, juce::Justification::centredLeft, accent, on ? 0.8f : 0.35f);
                 return;
             }
             g.setColour (on && style == Style::monitor ? col::cyan : juce::Colour (0xffdfe3ec));
             g.setFont (font (textSize, W::medium));
-            g.drawText (getButtonText(), tr, juce::Justification::centredLeft);
+            g.drawText (L (getButtonText()), tr, juce::Justification::centredLeft);
         }
     private:
         Style style;
@@ -373,7 +375,7 @@ namespace t2f::ui
             {
                 auto r = itemBounds (i);
                 const bool on = i == cur, over = i == hover;
-                const auto txt = labels.isEmpty() ? param->choices[i] : labels[i];
+                const auto txt = L (labels.isEmpty() ? param->choices[i] : labels[i]);
                 if (style == Style::pills)
                 {
                     g.setColour (on ? col::cyan.withAlpha (0.18f) : juce::Colour (0xff1d222b));
@@ -422,7 +424,7 @@ namespace t2f::ui
             attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, s.undoManager);
             attachment->sendInitialUpdate();
             setMouseCursor (juce::MouseCursor::PointingHandCursor);
-            setTooltip (param->getName (64));
+            setTooltip ({});
         }
         void paint (juce::Graphics& g) override
         {
@@ -431,7 +433,7 @@ namespace t2f::ui
             g.setColour (accent.withAlpha (over ? 0.9f : 0.5f)); g.drawRoundedRectangle (r, 8.0f, 1.4f);
             g.setFont (font (r.getHeight() * 0.56f, W::semibold));
             g.setColour (col::text);
-            g.drawFittedText (param->getCurrentChoiceName(), r.reduced (12, 0).withTrimmedRight (18).toNearestInt(), juce::Justification::centredLeft, 1);
+            g.drawFittedText (trChoice (param->getCurrentChoiceName()), r.reduced (12, 0).withTrimmedRight (18).toNearestInt(), juce::Justification::centredLeft, 1);
             juce::Path a; const float cx = r.getRight() - 16, cy = r.getCentreY();
             a.addTriangle (cx - 6, cy - 3, cx + 6, cy - 3, cx, cy + 4);
             g.setColour (accent); g.fillPath (a);
@@ -442,7 +444,7 @@ namespace t2f::ui
         {
             juce::PopupMenu m;
             const auto& ch = param->choices;
-            for (int i = 0; i < ch.size(); ++i) m.addItem (i + 1, ch[i], true, i == param->getIndex());
+            for (int i = 0; i < ch.size(); ++i) m.addItem (i + 1, trChoice (ch[i]), true, i == param->getIndex());
             juce::Component::SafePointer<ChoicePicker> safe (this);
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
                              [safe] (int r) { if (safe != nullptr && r > 0) safe->attachment->setValueAsCompleteGesture ((float) (r - 1)); });
@@ -452,6 +454,41 @@ namespace t2f::ui
         std::unique_ptr<juce::ParameterAttachment> attachment;
         juce::Colour accent;
         bool over = false;
+    };
+
+    //==========================================================================
+    // Bouton marche / bypass d'un grand module : allumé = module actif, éteint = module contourné
+    class PowerButton : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        PowerButton (APVTS& s, const juce::String& bypassId, juce::Colour c = col::cyan) : accent (c)
+        {
+            param = s.getParameter (bypassId);
+            attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, s.undoManager);
+            attachment->sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+        void paint (juce::Graphics& g) override
+        {
+            const bool active = param->getValue() < 0.5f;
+            auto r = getLocalBounds().toFloat().reduced (2.0f);
+            const float d = std::min (r.getWidth(), r.getHeight());
+            r = r.withSizeKeepingCentre (d, d);
+            g.setColour (juce::Colour (0xff12151c)); g.fillEllipse (r);
+            const auto c = active ? accent : juce::Colour (0xff5c6475);
+            juce::Path icon;
+            const auto ctr = r.getCentre(); const float rad = d * 0.28f;
+            icon.addCentredArc (ctr.x, ctr.y, rad, rad, 0.0f, 0.65f, 2.0f * juce::MathConstants<float>::pi - 0.65f, true);
+            icon.startNewSubPath (ctr.x, ctr.y - rad * 1.25f); icon.lineTo (ctr.x, ctr.y - rad * 0.2f);
+            if (active) neonStroke (g, icon, c, 1.8f, 0.9f);
+            else { g.setColour (c); g.strokePath (icon, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
+            g.setColour (c.withAlpha (active ? 0.8f : 0.4f)); g.drawEllipse (r, 1.2f);
+        }
+        void mouseDown (const juce::MouseEvent&) override { attachment->setValueAsCompleteGesture (param->getValue() < 0.5f ? 1.0f : 0.0f); }
+    private:
+        juce::RangedAudioParameter* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> attachment;
+        juce::Colour accent;
     };
 
     class HeaderButton : public juce::Button
@@ -481,8 +518,8 @@ namespace t2f::ui
             else
             {
                 g.setFont (font (15.0f, W::semibold));
-                if (on) neonText (g, getButtonText(), r, juce::Justification::centred, accent);
-                else { g.setColour (juce::Colour (0xffc8cedb)); g.drawText (getButtonText(), r, juce::Justification::centred); }
+                if (on) neonText (g, L (getButtonText()), r, juce::Justification::centred, accent);
+                else { g.setColour (juce::Colour (0xffc8cedb)); g.drawText (L (getButtonText()), r, juce::Justification::centred); }
             }
         }
     };

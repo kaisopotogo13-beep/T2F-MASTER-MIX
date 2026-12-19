@@ -21,6 +21,8 @@ public:
     void openLicensePanel() { licensePanel.open(); }
     void openAiPanel() { aiPanel.setVisible (true); aiPanel.toFront (false); }
     void setAiPage (int p) { aiPanel.setPage (p); }
+    void setAiColPage (int p) { aiPanel.setColPage (p); }
+    static std::unique_ptr<juce::Component> makePitchPanel (juce::AudioProcessorValueTreeState& s);
 
 private:
     void timerCallback() override;
@@ -75,7 +77,7 @@ private:
         void resized() override;
         void mouseDown (const juce::MouseEvent&) override {}
         T2FMasterMixEditor& ed;
-        struct K { juce::String id, label; int col, row; };
+        struct K { juce::String id; const char* label; int col, row; };
         std::vector<K> kspec;
         juce::OwnedArray<t2f::ui::ImageKnob> knobs;
         juce::OwnedArray<t2f::ui::ChoicePicker> pickers;
@@ -86,8 +88,8 @@ private:
         // page 0 : AI FX (4 colonnes) ; page 1 : RADIO
         int page = 0;   // 0 : PISTE FX, 1 : DÉTECTION IA (affichage du haut)
         std::unique_ptr<t2f::ui::FxTrackView> trackView;
-        t2f::ui::HeaderButton tabTrack { "PISTE FX" }, tabDetect { juce::String::fromUTF8 ("DÉTECTION IA") },
-                              followBtn { "SUIVRE" }, zoomOut { juce::String::fromUTF8 ("−") }, zoomIn { "+" }, clearBtn { "EFFACER TOUT" };
+        t2f::ui::HeaderButton tabTrack { "FX TRACK" }, tabDetect { "AI DETECTION" },
+                              followBtn { "FOLLOW" }, zoomOut { juce::String::fromUTF8 ("−") }, zoomIn { "+" }, clearBtn { "CLEAR ALL" };
         void setPage (int p);
         // boutons DÉCLENCHER (paramètres automatisables)
         struct ParamPill : public t2f::ui::HeaderButton
@@ -102,6 +104,11 @@ private:
         std::unique_ptr<t2f::ui::ChoicePicker> radioPicker;
         juce::OwnedArray<t2f::ui::ImageKnob> radioKnobs;
         juce::StringArray radioKnobIds, radioKnobLabels;
+        // colonnes : page 0 = effets voix (5), page 1 = tape stop / auto-pan / refrain
+        int colPage = 0;
+        void setColPage (int p);
+        std::vector<int> pickerCol, checkCol;
+        t2f::ui::HeaderButton tabVoice { "VOICE FX" }, tabCreative { "TAPE STOP / AUTO-PAN / CHORUS" };
     };
 
     struct KnobSpec { juce::String id; float x, y, s; juce::String label; int kind; float ly; float fs; bool bipolar; };
@@ -143,6 +150,8 @@ private:
     std::unique_ptr<juce::ButtonParameterAttachment> bypassAttach, dynAttach, shelfAttach;
 
     float uiScale = 0.65f;
+    void setLanguage (int l);
+    juce::OwnedArray<t2f::ui::PowerButton> powerBtns;
     juce::String toast;
     juce::int64 toastUntil = 0;
 

@@ -37,13 +37,14 @@ namespace t2f::ui
 
             const auto lane0 = lanesArea();
             const float lh = laneH();
-            static const char* names[] = { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "REFRAIN" };
+            static const char* names[2][8] = { { "BACKVERB", "REVERSE", "ECHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "CHORUS" },
+                                               { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "REFRAIN" } };
             // étiquettes
             for (int k = 0; k < FxTrack::numTypes; ++k)
             {
                 const juce::Rectangle<float> lr (r.getX() + 10, lane0.getY() + k * lh, labelW - 14, lh);
                 g.setFont (font (std::min (14.0f, lh * 0.8f), W::bold)); g.setColour (colours[(size_t) k]);
-                g.drawText (juce::String::fromUTF8 (names[k]), lr, juce::Justification::centredLeft);
+                g.drawText (juce::String::fromUTF8 (names[isEnglish() ? 0 : 1][k]), lr, juce::Justification::centredLeft);
                 g.setColour (juce::Colours::white.withAlpha (k % 2 ? 0.025f : 0.045f));
                 g.fillRect (juce::Rectangle<float> (lane0.getX(), lane0.getY() + k * lh, lane0.getWidth(), lh));
             }
@@ -112,7 +113,8 @@ namespace t2f::ui
             if (blocks.empty())
             {
                 g.setFont (font (15.0f, W::medium)); g.setColour (col::dim);
-                g.drawText (juce::String::fromUTF8 ("Glisse dans une ligne pour poser un effet sur tes mesures • double-clic sur un bloc pour l'enlever"),
+                g.drawText (tr ("Drag in a lane to put an effect on your bars  •  double-click a block to remove it",
+                                "Glisse dans une ligne pour poser un effet sur tes mesures  •  double-clic sur un bloc pour l'enlever"),
                             lane0, juce::Justification::centred);
             }
         }

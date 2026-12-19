@@ -457,7 +457,7 @@ namespace t2f::ui
             juce::Path ring; ring.addEllipse (c.x - 88 * s, c.y - 88 * s, 176 * s, 176 * s);
             neonStroke (g, ring, juce::Colour (0xff4fb8ff), 2.0f * s, 0.8f);
             g.setColour (col::text); g.setFont (font (36 * s, W::semibold));
-            g.drawText ("PURITY", juce::Rectangle<float> (c.x - 90 * s, c.y - 32 * s, 180 * s, 40 * s), juce::Justification::centred);
+            g.drawText (L ("PURITY"), juce::Rectangle<float> (c.x - 90 * s, c.y - 32 * s, 180 * s, 40 * s), juce::Justification::centred);
             g.setFont (font (28 * s, W::medium));
             neonText (g, juce::String (juce::roundToInt (value)) + "%", { c.x - 90 * s, c.y + 12 * s, 180 * s, 34 * s }, juce::Justification::centred, col::cyan);
         }
@@ -481,7 +481,7 @@ namespace t2f::ui
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1f2a38), r.getCentreX(), r.getCentreY(), juce::Colour (0xff131720), r.getRight(), r.getBottom(), true));
             g.fillRoundedRectangle (r, 8.0f);
             g.setColour (col::label); g.setFont (font (14.0f, W::medium));
-            g.drawText ("DIMENSION", r.withHeight (30), juce::Justification::centred);
+            g.drawText (L ("DIMENSION"), r.withHeight (30), juce::Justification::centred);
             const auto p = pos();
             g.setColour (juce::Colours::white.withAlpha (0.12f));
             g.drawVerticalLine ((int) p.x, r.getY() + 30, r.getBottom()); g.drawHorizontalLine ((int) p.y, r.getX(), r.getRight());
@@ -541,7 +541,7 @@ namespace t2f::ui
                 g.fillEllipse (ir.getX() + w * 0.58f, ir.getY() + h * 0.3f, w * 0.3f, h * 0.35f);
             }
             g.setFont (font (13.0f, W::semibold));
-            const auto txt = "DRIVE " + juce::String (juce::roundToInt (v * 100.0f)) + "%";
+            const auto txt = L ("DRIVE") + " " + juce::String (juce::roundToInt (v * 100.0f)) + "%";
             neonText (g, txt, r.removeFromBottom (18), juce::Justification::centred, col::orange, dragging ? 1.0f : 0.6f);
         }
         void mouseDown (const juce::MouseEvent&) override { dragging = true; start = drive->getValue(); drive->beginChangeGesture(); }
