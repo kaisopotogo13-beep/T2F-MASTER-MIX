@@ -8,7 +8,8 @@ using namespace t2f;
 T2FMasterMixProcessor::T2FMasterMixProcessor()
     : AudioProcessor (BusesProperties()
                         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                        .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),   // l'instru (optionnel) pour UNMASK
       apvts (*this, &undo, "T2FMasterMix", createParameterLayout())
 {
     auto bind = [this] (P& p, const char* id) { p.v = apvts.getRawParameterValue (id); jassert (p.v != nullptr); };
@@ -51,6 +52,9 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pPanOn, pid::panOn); bind (pPanTrig, pid::panTrig); bind (pPanDiv, pid::panDiv); bind (pPanDepth, pid::panDepth);
     bind (pTuneKey, pid::tuneKey); bind (pTuneType, pid::tuneType); bind (pRetune, pid::tuneRetune); bind (pHuman, pid::tuneHumanize); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
     bind (pRadioDrive, pid::radioDrive); bind (pRadioNoise, pid::radioNoise);
+    bind (pUnmask, pid::unmask); bind (pSatMix, pid::satMix); bind (pDblMix, pid::dblMix); bind (pSpaceMix, pid::spaceMix); bind (pChain, pid::chainOrder);
+    bind (pAdOn, pid::adOn); bind (pAdTrig, pid::adTrig); bind (pAdDiv, pid::adDiv); bind (pAdLevel, pid::adLevel); bind (pAdVerb, pid::adVerb);
+    bind (pAdWidth, pid::adWidth); bind (pEnAdlib, pid::enAdlib);
 
     loadPreset (0);
     undo.clearUndoHistory();
@@ -62,7 +66,14 @@ bool T2FMasterMixProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 {
     const auto out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo()) return false;
-    return out == layouts.getMainInputChannelSet();
+    if (out != layouts.getMainInputChannelSet()) return false;
+    // sidechain : débranché, mono ou stéréo
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto sc = layouts.getChannelSet (true, 1);
+        if (! sc.isDisabled() && sc != juce::AudioChannelSet::mono() && sc != juce::AudioChannelSet::stereo()) return false;
+    }
+    return true;
 }
 
 juce::AudioProcessorParameter* T2FMasterMixProcessor::getBypassParameter() const
@@ -126,7 +137,10 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     }
     saturation.setOversampling (osActive);
     for (auto& d : dryDelay) d.prepare (maxLat + maxBlock + 16);
-    for (auto* g : { &gbClean, &gbPitch, &gbDyn, &gbSpace, &gbFinal }) g->prepare (sr, maxLat + maxBlock + 16);
+    for (auto* g : { &gbClean, &gbPitch, &gbSat, &gbComp, &gbEq, &gbSpace, &gbFinal, &mixDbl, &mixSpace }) g->prepare (sr, maxLat + maxBlock + 16);
+    unmask.prepare (sr, maxLat + maxBlock + 16);
+    activeOrderIdx = juce::jlimit (0, 119, juce::roundToInt (pChain.get()));
+    activeOrder = t2f::chainFromIndex (activeOrderIdx);
     dryBuf.setSize (2, maxBlock, false, true, true);
     aiSide.setSize (1, maxBlock, false, true, true);
 
@@ -187,9 +201,12 @@ void T2FMasterMixProcessor::readParameters()
         a.tsLen = (int) pTsLen.get(); a.tsCurve = pTsCurve.get() * 0.01f; a.tsMix = pTsMix.get() * 0.01f; a.tsDepth = pTsDepth.get() * 0.01f;
         a.stGrid = (int) pStGrid.get(); a.stPattern = juce::roundToInt (pStPattern.get());
         a.panOn = pPanOn.get() > 0.5f; a.panDiv = (int) pPanDiv.get(); a.panDepth = pPanDepth.get() * 0.01f;
+        a.adOn = pAdOn.get() > 0.5f && pEnAdlib.get() > 0.5f; a.adDiv = (int) pAdDiv.get(); a.adLevel = pAdLevel.get() * 0.01f;
+        a.adVerb = pAdVerb.get() * 0.01f; a.adWidth = pAdWidth.get() * 0.01f;
         aifx.setSettings (a);
         aifx.setTriggers (((pBvTrig.get() > 0.5f ? 1 : 0) | (pRvTrig.get() > 0.5f ? 2 : 0) | (pEcTrig.get() > 0.5f ? 4 : 0) | (pStTrig.get() > 0.5f ? 8 : 0)
-                          | (pTsTrig.get() > 0.5f ? 32 : 0) | (pPanTrig.get() > 0.5f ? 64 : 0) | (trackBitsAi & (15 | 32 | 64))) & en);
+                          | (pTsTrig.get() > 0.5f ? 32 : 0) | (pPanTrig.get() > 0.5f ? 64 : 0) | (pAdTrig.get() > 0.5f ? 512 : 0)
+                          | (trackBitsAi & (15 | 32 | 64 | 512))) & en);
     }
     // essai terminé sans licence : le son passe sans traitement
     bypassSm.setTargetValue ((pBypass.get() > 0.5f || ! t2f::License::get().canProcess()) ? 1.0f : 0.0f);
@@ -200,8 +217,8 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
-    const int numIn = getTotalNumInputChannels();
-    for (int c = numIn; c < getTotalNumOutputChannels(); ++c) buffer.clear (c, 0, n);
+    const int numIn = getMainBusNumInputChannels();   // la voix (le sidechain est à part)
+    for (int c = numIn; c < getMainBusNumOutputChannels(); ++c) buffer.clear (c, 0, n);
     const int nch = std::min (2, numIn);
     if (nch == 0 || n == 0) return;
 
@@ -216,7 +233,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         {
             const int len = std::min (maxBlock, n - off);
             chunkPpqOffset = off * qnPerSample;
-            juce::AudioBuffer<float> sub (buffer.getArrayOfWritePointers(), nch, off, len);
+            juce::AudioBuffer<float> sub (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), off, len);   // sidechain compris
             juce::MidiBuffer m;
             processBlock (sub, m);
         }
@@ -268,12 +285,32 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         limiter.setSoftOnly (liveActive);
         if (liveChanged) declick.reset();
         for (auto& d : dryDelay) d.reset();
-        for (auto* g : { &gbClean, &gbPitch, &gbDyn, &gbSpace, &gbFinal }) g->reset();
+        for (auto* g : { &gbClean, &gbPitch, &gbSat, &gbComp, &gbEq, &gbSpace, &gbFinal, &mixDbl, &mixSpace }) g->reset();
+        // nouvel ordre de chaîne : appliqué pendant le silence du fondu. Les modules à mémoire (débruitage, pitch,
+        // suréchantillonnage…) contiennent encore le son de leur ancienne place : on reste muet le temps de les vider,
+        // puis on remonte en 10 ms (aucun clic, juste un court creux)
+        const int newOrder = juce::jlimit (0, 119, juce::roundToInt (pChain.get()));
+        const bool orderChanged = newOrder != activeOrderIdx;
+        activeOrderIdx = newOrder;
+        activeOrder = t2f::chainFromIndex (activeOrderIdx);
+        unmask.reset();
         totalLatency = computeLatency (liveActive, osActive, aiActive);
         setLatencySamples (totalLatency);
-        modeFade.setTargetValue (1.0f); fadeState = 0;
+        if (orderChanged)
+        {
+            holdSamples = (liveActive ? 0 : declick.getLatency() + denoiser.getLatency() + spectralCleaner.getLatency() + pitch.getLatency())
+                          + saturation.getLatency() + (int) (sr * 0.03);
+            fadeState = 2;
+        }
+        else { modeFade.setTargetValue (1.0f); fadeState = 0; }
     }
-    else if (fadeState == 0 && (wantLive != liveActive || wantOs != osActive || wantAi != aiActive))
+    else if (fadeState == 2)
+    {
+        holdSamples -= n;
+        if (holdSamples <= 0) { modeFade.setTargetValue (1.0f); fadeState = 0; }
+    }
+    else if (fadeState == 0 && (wantLive != liveActive || wantOs != osActive || wantAi != aiActive
+                                || juce::jlimit (0, 119, juce::roundToInt (pChain.get())) != activeOrderIdx))
     {
         modeFade.setTargetValue (0.0f); fadeState = 1;
     }
@@ -301,44 +338,22 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         inAnalyzer.process (L, R, n, pitch.detectedHz);
     }
 
-    // ---- A. CLEAN & RESTORE
-    gbClean.capture (data, nch, n);
-    int latClean = 0;
-    if (! liveActive)
+    // ---- les 5 grands blocs, dans l'ordre choisi (ROUTING) : RESTORE, PITCH, SATURATION, COMPRESSEUR, EQ / AIR
     {
-        declick.process (data, nch, n);
-        denoiser.process (data, nch, n);
-        spectralCleaner.process (data, nch, n);
-        latClean = declick.getLatency() + denoiser.getLatency() + spectralCleaner.getLatency();
+        const float* scPtr[2] { nullptr, nullptr };
+        int scCh = 0;
+        if (getBusCount (true) > 1)
+            if (auto* bus = getBus (true, 1); bus != nullptr && bus->isEnabled())
+            {
+                const int first = bus->getChannelIndexInProcessBlockBuffer (0);
+                scCh = std::min (2, bus->getNumberOfChannels());
+                if (first + scCh > buffer.getNumChannels()) scCh = 0;
+                for (int c = 0; c < scCh; ++c) scPtr[c] = buffer.getReadPointer (first + c);
+            }
+        sidechainConnected.store (scCh > 0);
+        int latSoFar = 0;
+        for (int k = 0; k < 5; ++k) runBlock (activeOrder[(size_t) k], buffer, data, nch, n, scCh > 0 ? scPtr : nullptr, scCh, latSoFar);
     }
-    clarity.process (data, nch, n);
-    gbClean.mix (data, nch, n, latClean, pBypClean.get() > 0.5f);
-
-    // ---- B. PITCH & TUNE
-    gbPitch.capture (data, nch, n);
-    if (! liveActive) pitch.process (data, nch, n);
-    gbPitch.mix (data, nch, n, liveActive ? 0 : pitch.getLatency(), pBypPitch.get() > 0.5f);
-
-    // ---- C. CARACTÈRE & DYNAMIQUE : saturation → compresseur → de-esser → EQ dynamique + air
-    gbDyn.capture (data, nch, n);
-    saturation.process (buffer, nch, n);
-
-    // ---- MASTER DYNAMICS & POLISH
-    {
-        float pk = 0.0f;
-        for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) pk = std::max (pk, std::abs (data[c][i]));
-        meters.compInPeak.store (std::max (meters.compInPeak.load(), pk));
-    }
-    comp.process (data, nch, n);
-    {
-        float pk[2] { 0, 0 };
-        for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) pk[c] = std::max (pk[c], std::abs (data[c][i]));
-        for (int c = 0; c < 2; ++c) meters.compOutPeak[c].store (std::max (meters.compOutPeak[c].load(), pk[nch > 1 ? c : 0]));
-    }
-    deesser.process (data, nch, n);   // après saturation et compression : les « s » qu'elles font ressortir sont repris
-    dynamicEq.process (data, nch, n);
-    air.process (data, nch, n);
-    gbDyn.mix (data, nch, n, saturation.getLatency(), pBypDyn.get() > 0.5f);
     // voix sans réverb pour l'analyse des phrases de l'AI FX
     if (aiActive && ! liveActive)
     {
@@ -347,10 +362,14 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
     // ---- D. ESPACE : doubleur → effets insérés (DEMON, RADIO) → réverb / délai
     gbSpace.capture (data, nch, n);
+    mixDbl.capture (data, nch, n);
     doubler.process (data, nch, n);
+    mixDbl.mix (data, nch, n, 0, false, pDblMix.get() * 0.01f);
     demon.process (data, nch, n);
     radio.process (data, nch, n);
+    mixSpace.capture (data, nch, n);
     space.process (data, nch, n);
+    mixSpace.mix (data, nch, n, 0, false, pSpaceMix.get() * 0.01f);
     gbSpace.mix (data, nch, n, 0, pBypSpace.get() > 0.5f);
 
     // ---- AUTO-GAIN : même loudness qu'en entrée (avant le limiteur)
@@ -515,6 +534,77 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     return new T2FMasterMixProcessor();
 }
 
+//==============================================================================
+// Un grand bloc de la chaîne. latSoFar : latence cumulée des blocs déjà passés (pour caler l'instru du sidechain)
+void T2FMasterMixProcessor::runBlock (int block, juce::AudioBuffer<float>& buffer, float* const* data, int nch, int n,
+                                      const float* const* sc, int scCh, int& latSoFar) noexcept
+{
+    const bool dynBypassed = pBypDyn.get() > 0.5f;   // le bouton CARACTÈRE coupe saturation, compresseur et EQ / air
+    switch (block)
+    {
+        case 0:   // RESTORE : de-click, débruitage, nettoyage spectral, clarté
+        {
+            gbClean.capture (data, nch, n);
+            int lat = 0;
+            if (! liveActive)
+            {
+                declick.process (data, nch, n);
+                denoiser.process (data, nch, n);
+                spectralCleaner.process (data, nch, n);
+                lat = declick.getLatency() + denoiser.getLatency() + spectralCleaner.getLatency();
+            }
+            clarity.process (data, nch, n);
+            gbClean.mix (data, nch, n, lat, pBypClean.get() > 0.5f);
+            latSoFar += lat;
+            break;
+        }
+        case 1:   // PITCH & TUNE
+        {
+            gbPitch.capture (data, nch, n);
+            if (! liveActive) pitch.process (data, nch, n);
+            const int lat = liveActive ? 0 : pitch.getLatency();
+            gbPitch.mix (data, nch, n, lat, pBypPitch.get() > 0.5f);
+            latSoFar += lat;
+            break;
+        }
+        case 2:   // TUBE & SATURATION (avec MIX)
+        {
+            gbSat.capture (data, nch, n);
+            saturation.process (buffer, nch, n);
+            gbSat.mix (data, nch, n, saturation.getLatency(), dynBypassed, pSatMix.get() * 0.01f);
+            latSoFar += saturation.getLatency();
+            break;
+        }
+        case 3:   // COMPRESSEUR OPTIQUE (MIX parallèle intégré) + DE-ESSER après lui
+        {
+            gbComp.capture (data, nch, n);
+            {
+                float pk = 0.0f;
+                for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) pk = std::max (pk, std::abs (data[c][i]));
+                meters.compInPeak.store (std::max (meters.compInPeak.load(), pk));
+            }
+            comp.process (data, nch, n);
+            {
+                float pk[2] { 0, 0 };
+                for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) pk[c] = std::max (pk[c], std::abs (data[c][i]));
+                for (int c = 0; c < 2; ++c) meters.compOutPeak[c].store (std::max (meters.compOutPeak[c].load(), pk[nch > 1 ? c : 0]));
+            }
+            deesser.process (data, nch, n);   // les « s » que la compression fait ressortir sont repris
+            gbComp.mix (data, nch, n, 0, dynBypassed);
+            break;
+        }
+        default:  // EQ DYNAMIQUE + UNMASK (sidechain) + AIR
+        {
+            gbEq.capture (data, nch, n);
+            dynamicEq.process (data, nch, n);
+            unmask.process (data, nch, n, sc, scCh, liveActive ? 0 : latSoFar, pUnmask.get() * 0.01f);
+            air.process (data, nch, n);
+            gbEq.mix (data, nch, n, 0, dynBypassed);
+            break;
+        }
+    }
+}
+
 // LED des cartes de l'éditeur peint → masque des effets autorisés (bits de la piste FX)
 int T2FMasterMixProcessor::fxEnableMask() const noexcept
 {
@@ -525,5 +615,6 @@ int T2FMasterMixProcessor::fxEnableMask() const noexcept
     if (pEnRadio.get() > 0.5f)   m |= 16;
     if (pEnTape.get() > 0.5f)    m |= 32;
     if (pEnDemon.get() > 0.5f)   m |= 256;
+    if (pEnAdlib.get() > 0.5f)   m |= 512;
     return m;
 }

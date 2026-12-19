@@ -174,6 +174,36 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
             root.addAndMakeVisible (b);
         }
     }
+    {
+        auto& s = pr.apvts;
+        auto pill = [&] (std::unique_ptr<ValuePill>& p, const char* id, const juce::String& lab, juce::Colour c, juce::Rectangle<int> r, const char* en, const char* fr)
+        {
+            p = std::make_unique<ValuePill> (s, id, lab, c);
+            p->setTooltip (tt (en, fr));
+            p->setBounds (r);
+            root.addAndMakeVisible (*p);
+        };
+        pill (satMixPill, pid::satMix, "MIX", col::orange, { 1678, 426, 100, 22 },
+              "Saturation MIX: blends the saturated voice with the clean voice (drag, double-click = 100 %)",
+              "MIX de la saturation : mélange la voix saturée et la voix propre (glisse, double-clic = 100 %)");
+        pill (spaceMixPill, pid::spaceMix, "MIX", col::cyan, { 1632, 483, 112, 24 },
+              "Vocal Space MIX: dry / wet of the whole reverb + delay block",
+              "MIX de l'Espace vocal : sec / traité de tout le bloc réverb + écho");
+        pill (dblMixPill, pid::dblMix, "MIX", col::purple, { 1610, 702, 84, 22 },
+              "Doubler MIX: how much of the doubled voices you hear",
+              "MIX du doubleur : la quantité de voix doublées");
+        pill (unmaskPill, pid::unmask, "UNMASK", col::cyan, { 872, 966, 250, 28 },
+              "UNMASK: route your beat to the plugin's SIDECHAIN input (FL Studio: mixer, sidechain to this track). When the beat fills the 1-4 kHz zone while you sing, the voice presence opens up (up to +5 dB) so it cuts through without getting louder.",
+              "UNMASK : envoie ton instru dans l'entrée SIDECHAIN du plugin (FL Studio : table de mixage, « Sidechain to this track »). Quand l'instru remplit la zone 1-4 kHz pendant que tu chantes, la présence de la voix s'ouvre (jusqu'à +5 dB) : elle perce sans monter le volume.");
+        unmaskPill->glow = [this] { return proc.unmaskBoostDb() / 5.0f; };
+        unmaskPill->extra = [this] { return proc.sidechainConnected.load() ? juce::String ("SC") : juce::String::fromUTF8 ("SC ✕"); };
+        routing = std::make_unique<RoutingBar> (s, pid::chainOrder);
+        routing->title = tr ("CHAIN", "CHAÎNE");
+        routing->setTooltip (tt ("Processing order: drag a block to move it (no click in the sound). Double-click = factory order.",
+                                 "Ordre du traitement : glisse un bloc pour le déplacer (aucun clic dans le son). Double-clic = ordre d'usine."));
+        routing->setBounds (34, 906, 772, 36);
+        root.addAndMakeVisible (*routing);
+    }
     root.addAndMakeVisible (licenseBtn);
     licenseBtn.flat = true;
     licenseBtn.onClick = [this] { licensePanel.open(); };
@@ -415,6 +445,7 @@ void T2FMasterMixEditor::setLanguage (int l)
 {
     langIndex() = l;
     proc.apvts.state.setProperty ("lang", l, nullptr);
+    if (routing != nullptr) routing->title = tr ("CHAIN", "CHAÎNE");
     background.repaint();
     root.repaint();
     aiPanel.buildInspector();
@@ -535,6 +566,7 @@ void T2FMasterMixEditor::timerCallback()
     aBtn.lit = proc.currentAB == 0; bBtn.lit = proc.currentAB == 1;
     aBtn.repaint(); bBtn.repaint();
     scaleBtn.repaint(); voicesBtn.repaint(); osBtn.repaint();
+    if (unmaskPill != nullptr) unmaskPill->repaint();
     overlay.repaint();
     if (++licenseTick % 60 == 0) updateLicenseButton();
     if (aiPanel.isVisible() && licenseTick % 2 == 0) aiPanel.repaint();
@@ -546,9 +578,17 @@ void T2FMasterMixEditor::timerCallback()
 void T2FMasterMixEditor::showPresetMenu()
 {
     juce::PopupMenu m;
-    m.addSectionHeader ("PRESETS");
+    // les 8 presets d'usine d'abord, prêts à l'emploi ; les autres dans « Plus de presets »
+    m.addSectionHeader (tr ("FACTORY PRESETS", "PRESETS D'USINE"));
+    for (int i = 0; i < proc.getNumPrograms(); ++i)
+        if (T2FMasterMixProcessor::presetCategory (i) == "USINE")
+            m.addItem (i + 1, proc.getProgramName (i), true, i == proc.currentPreset);
+    m.addSeparator();
     juce::StringArray cats;
-    for (int i = 0; i < proc.getNumPrograms(); ++i) cats.addIfNotAlreadyThere (T2FMasterMixProcessor::presetCategory (i));
+    for (int i = 0; i < proc.getNumPrograms(); ++i)
+        if (T2FMasterMixProcessor::presetCategory (i) != "USINE") cats.addIfNotAlreadyThere (T2FMasterMixProcessor::presetCategory (i));
+    juce::PopupMenu more;
+    bool hasMore = false;
     for (auto& c : cats)
     {
         juce::PopupMenu sub;
@@ -559,8 +599,10 @@ void T2FMasterMixEditor::showPresetMenu()
                 sub.addItem (i + 1, proc.getProgramName (i), true, i == proc.currentPreset);
                 has |= i == proc.currentPreset;
             }
-        m.addSubMenu (c, sub, true, nullptr, has);
+        more.addSubMenu (c, sub, true, nullptr, has);
+        hasMore |= has;
     }
+    m.addSubMenu (tr ("More presets", "Plus de presets"), more, true, nullptr, hasMore);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetBtn).withMinimumWidth (presetBtn.getWidth()),
                      [this] (int r) { if (r > 0) proc.loadPreset (r - 1); });
 }
@@ -780,8 +822,8 @@ namespace
 
 juce::Colour T2FMasterMixEditor::AiFxPanel::cardColour (int c)
 {
-    static const int type[8] = { 2, 0, 3, 5, 8, 4, 7, 6 };
-    return t2f::ui::WaveformFxEditor::colourOf (type[juce::jlimit (0, 7, c)]);
+    static const int type[9] = { 2, 0, 3, 5, 8, 4, 7, 6, 9 };
+    return t2f::ui::WaveformFxEditor::colourOf (type[juce::jlimit (0, 8, c)]);
 }
 
 juce::String T2FMasterMixEditor::AiFxPanel::cardName (int c)
@@ -796,26 +838,27 @@ juce::String T2FMasterMixEditor::AiFxPanel::cardName (int c)
         case 5: return "RADIO";
         case 6: return tr ("CHORUS (VERSE / CHORUS)", "REFRAIN (COUPLET / REFRAIN)");
         case 7: return "AUTO-PAN";
+        case 8: return "AD-LIB";
         default: return {};
     }
 }
 
 int T2FMasterMixEditor::AiFxPanel::paintTypeFor (int c) const
 {
-    switch (c) { case 0: return 2; case 1: return blueMode == 0 ? 0 : 1; case 2: return 3; case 3: return 5; case 4: return 8; case 5: return 4; case 6: return 7; case 7: return 6; default: return 2; }
+    switch (c) { case 0: return 2; case 1: return blueMode == 0 ? 0 : 1; case 2: return 3; case 3: return 5; case 4: return 8; case 5: return 4; case 6: return 7; case 7: return 6; case 8: return 9; default: return 2; }
 }
 
 juce::String T2FMasterMixEditor::AiFxPanel::mixIdFor (int c) const
 {
     switch (c) { case 0: return pid::ecLevel; case 1: return blueMode == 0 ? pid::bvLevel : pid::rvLevel; case 2: return pid::stLevel;
-                 case 3: return pid::tsMix; case 4: return pid::demonMix; default: return pid::radioMix; }
+                 case 3: return pid::tsMix; case 4: return pid::demonMix; case 8: return pid::adLevel; default: return pid::radioMix; }
 }
 
 //------------------------------------------------------------------------------
 T2FMasterMixEditor::AiFxPanel::Card::Card (AiFxPanel& p, int index) : owner (p), idx (index)
 {
-    static const char* en[6] = { pid::enEcho, pid::enBlue, pid::enStutter, pid::enTape, pid::enDemon, pid::enRadio };
-    led = std::make_unique<t2f::ui::ParamLed> (owner.ed.proc.apvts, en[idx], cardColour (idx));
+    static const char* en[9] = { pid::enEcho, pid::enBlue, pid::enStutter, pid::enTape, pid::enDemon, pid::enRadio, pid::enRadio, pid::enRadio, pid::enAdlib };
+    led = std::make_unique<t2f::ui::ParamLed> (owner.ed.proc.apvts, en[juce::jlimit (0, 8, idx)], cardColour (idx));
     led->setTooltip (tt ("Effect on/off (painted blocks and AI)", "Effet allumé / éteint (blocs peints et IA)"));
     addAndMakeVisible (*led);
     rebindMix();
@@ -861,6 +904,7 @@ void T2FMasterMixEditor::AiFxPanel::Card::paint (juce::Graphics& g)
         case 2: sub = tr ("rhythmic chopped voice", "voix hachée rythmique"); break;
         case 3: sub = tr ("slows down to a stop", "ralentit jusqu'à l'arrêt"); break;
         case 4: sub = tr ("deep monster voice", "voix grave de monstre"); break;
+        case 8: sub = tr ("phone backing, left / right", "backing téléphone, gauche / droite"); break;
         default: sub = tr ("radio, phone, megaphone", "radio, téléphone, mégaphone"); break;
     }
     g.drawFittedText (sub, juce::Rectangle<int> (14, 42, getWidth() - 28, 20), juce::Justification::centredLeft, 1, 0.8f);
@@ -930,9 +974,9 @@ T2FMasterMixEditor::AiFxPanel::AiFxPanel (T2FMasterMixEditor& e) : ed (e)
     aiAmount->setTooltip (tt ("AI intensity", "Intensité de l'IA"));
     addAndMakeVisible (*aiAmount);
 
-    for (int i = 0; i < 6; ++i) addAndMakeVisible (cards.add (new Card (*this, i)));
+    for (int i : { 0, 1, 2, 3, 4, 5, 8 }) addAndMakeVisible (cards.add (new Card (*this, i)));   // 8 : AD-LIB (v2.0c)
     setTool (1);
-    select (juce::jlimit (0, 7, (int) s.state.getProperty ("aiSel", 0)));
+    select (juce::jlimit (0, 8, (int) s.state.getProperty ("aiSel", 0)));
 }
 
 void T2FMasterMixEditor::AiFxPanel::setTool (int t)
@@ -945,7 +989,7 @@ void T2FMasterMixEditor::AiFxPanel::setTool (int t)
 
 void T2FMasterMixEditor::AiFxPanel::select (int i)
 {
-    selected = juce::jlimit (0, 7, i);
+    selected = juce::jlimit (0, 8, i);
     ed.proc.apvts.state.setProperty ("aiSel", selected, nullptr);
     wave->paintType = paintTypeFor (selected);
     for (auto* c : cards) { c->rebindMix(); c->repaint(); }
@@ -1113,6 +1157,16 @@ void T2FMasterMixEditor::AiFxPanel::buildInspector()
             knobs ({ { pid::refSpread, tr ("+ SPREAD", "+ VOIX") }, { pid::refReverb, tr ("+ REVERB", "+ RÉVERB") }, { pid::refWidth, tr ("+ WIDTH", "+ ESPACE") } });
             knobs ({ { pid::refAir, "+ AIR" }, { pid::refDrive, tr ("+ DRIVE", "+ SATURATION") } });
             break;
+        case 8:   // AD-LIB
+            preset ({ { tr ("Rap 1/8", "Rap 1/8"), [&s] { setParamValue (s, pid::adDiv, 0); setParamValue (s, pid::adVerb, 25); setParamValue (s, pid::adWidth, 65); } },
+                      { tr ("Afro 1/4", "Afro 1/4"), [&s] { setParamValue (s, pid::adDiv, 1); setParamValue (s, pid::adVerb, 40); setParamValue (s, pid::adWidth, 55); } },
+                      { tr ("Wide", "Large"), [&s] { setParamValue (s, pid::adDiv, 0); setParamValue (s, pid::adVerb, 55); setParamValue (s, pid::adWidth, 100); } } });
+            picker (pid::adDiv, tr ("DELAY", "RETARD"));
+            knobs ({ { pid::adVerb, tr ("REVERB", "RÉVERB") }, { pid::adWidth, tr ("LEFT / RIGHT", "GAUCHE / DROITE") } });
+            label (tr ("Paint it on a word or the end of a phrase: it comes back as a phone-filtered backing, on the tempo, alternating left / right.",
+                       "Peins-le sur un mot ou une fin de phrase : il revient comme un backing filtré téléphone, au tempo, une fois à gauche, une fois à droite."), { x0, y, w, 48 });
+            aiCheck (pid::adOn);
+            break;
         default:  // AUTO-PAN
             label (tr ("Paint AUTO-PAN zones in the second strip, or let the AI pan the ends of phrases.",
                        "Peins des zones AUTO-PAN dans la 2e bande, ou laisse l'IA faire voyager les fins de phrases."), { x0, y - 30, w, 48 });
@@ -1164,6 +1218,7 @@ void T2FMasterMixEditor::AiFxPanel::runAutoAi()
         if (k % 2 == 1 && freeAt (2, b - 0.5, b)) blocks.push_back ({ 2, b - 0.5, b });
         if (k % 6 == 3 && freeAt (1, b - 0.5, b)) blocks.push_back ({ 1, b - 0.5, b });
         if (k % 8 == 6 && b - a >= 2.0 && freeAt (3, b - 1.0, b)) blocks.push_back ({ 3, b - 1.0, b });
+        if (k % 4 == 2 && freeAt (9, b - 0.5, b) && freeAt (2, b - 0.5, b)) blocks.push_back ({ 9, b - 0.5, b });   // ad-lib sur certaines fins de phrase
     }
     wave->setAll (blocks);
     ed.toast = tr ("AUTO AI: ", "AUTO IA : ") + juce::String ((int) ph.size()) + tr (" phrases found, effects placed", " phrases trouvées, effets posés");
@@ -1182,7 +1237,8 @@ void T2FMasterMixEditor::AiFxPanel::resized()
     aiRate->setBounds (1408, ty, 300, th);
     aiAmount->setBounds (1722, ty - 6, 52, 52);
     wave->setBounds (24, 228, 1328, 562);
-    const int cw = (rackW - 5 * 10) / 6;
+    const int nc = std::max (1, cards.size());
+    const int cw = (rackW - (nc - 1) * 10) / nc;
     for (int k = 0; k < cards.size(); ++k) cards[k]->setBounds (rackX + k * (cw + 10), rackY, cw, rackH);
 }
 

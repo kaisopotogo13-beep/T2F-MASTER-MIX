@@ -207,6 +207,53 @@ namespace
             { "Parole & Réparation", "Live Stage Vocal",
               { { pid::clarity, 55 }, { pid::compAmount, 45 }, { pid::reverbMix, 18 },
                 { pid::spaceDelay, 8 }, { pid::limDrive, 3 } } },
+
+            // ---- v2.0c : 8 PRESETS D'USINE calibrés (ajoutés à la fin : les numéros des anciens presets ne bougent pas,
+            //      le menu les affiche en premier)
+            { "USINE", "Rap Front & Punchy",
+              { { pid::liveMonitor, 0 }, { pid::voiceProfile, 3 }, { pid::deessAmount, 30 }, { pid::clarity, 55 }, { pid::resMid, 25 }, { pid::resHigh, 30 },
+                { pid::satMode, 0 }, { pid::satDrive, 18 }, { pid::reverbMix, 0 }, { pid::spaceDelay, 0 },
+                { pid::compAmount, 55 }, { pid::compRatio, 4 }, { pid::compAttack, 3 }, { pid::compRelease, 90 },
+                { pid::deq2Freq, 3000 }, { pid::deq2Gain, 3 }, { pid::deq3Gain, 1.5f }, { pid::air, 30 }, { pid::limDrive, 3 } } },
+
+            { "USINE", "Trap Auto-Tune & Space",
+              { { pid::liveMonitor, 0 }, { pid::voiceProfile, 3 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 100 }, { pid::tuneRetune, 7 }, { pid::tuneHumanize, 0 },
+                { pid::satMode, 0 }, { pid::satDrive, 22 }, { pid::satMix, 70 }, { pid::dblVoices, 2 }, { pid::dblSpread, 40 }, { pid::dblMix, 55 },
+                { pid::deessAmount, 45 }, { pid::compAmount, 50 }, { pid::compRatio, 4 }, { pid::compAttack, 5 }, { pid::compRelease, 140 },
+                { pid::reverbMix, 14 }, { pid::spaceSize, 45 }, { pid::spaceDelay, 30 }, { pid::air, 40 }, { pid::limDrive, 3 } } },
+
+            { "USINE", "R&B / Pop Silk",
+              { { pid::liveMonitor, 0 }, { pid::voiceProfile, 0 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 85 }, { pid::tuneRetune, 12 }, { pid::tuneHumanize, 25 },
+                { pid::satMode, 2 }, { pid::satDrive, 16 }, { pid::deessAmount, 45 }, { pid::compAmount, 45 }, { pid::compRelease, 300 },
+                { pid::air, 62 }, { pid::deq3Gain, 3.5f }, { pid::reverbMix, 30 }, { pid::spaceSize, 78 }, { pid::spaceDelay, 14 },
+                { pid::spaceWidth, 85 }, { pid::dblVoices, 1 }, { pid::dblSpread, 50 }, { pid::dblMix, 45 } } },
+
+            { "USINE", "Afro Warm & Groovy",
+              { { pid::liveMonitor, 0 }, { pid::voiceProfile, 0 }, { pid::satMode, 1 }, { pid::satDrive, 26 }, { pid::clarity, 45 },
+                { pid::compAmount, 35 }, { pid::compRatio, 2.5f }, { pid::compAttack, 15 }, { pid::compRelease, 260 },
+                { pid::deq1Freq, 220 }, { pid::deq1Gain, 1.5f }, { pid::air, 35 },
+                { pid::reverbMix, 12 }, { pid::spaceSize, 40 }, { pid::spaceDelay, 26 }, { pid::spaceWidth, 80 } } },
+
+            { "USINE", "Drill Dark & Aggressive",
+              { { pid::liveMonitor, 0 }, { pid::voiceProfile, 3 }, { pid::clarity, 60 }, { pid::resLow, 45 }, { pid::resMid, 45 }, { pid::resHigh, 45 },
+                { pid::deq1Freq, 120 }, { pid::deq1Gain, -6 }, { pid::satMode, 0 }, { pid::satDrive, 48 },
+                { pid::compAmount, 65 }, { pid::compRatio, 6 }, { pid::compAttack, 2 }, { pid::compRelease, 110 }, { pid::compMix, 60 },
+                { pid::deessAmount, 45 }, { pid::reverbMix, 6 }, { pid::spaceDelay, 10 }, { pid::air, 25 }, { pid::limDrive, 4 } } },
+
+            { "USINE", "Podcast / Voix Off Broadcast",
+              { { pid::liveMonitor, 0 }, { pid::voiceProfile, 2 }, { pid::dnAmount, 70 }, { pid::drvAmount, 50 }, { pid::plosiveSens, 85 }, { pid::declickSens, 60 },
+                { pid::deq1Freq, 200 }, { pid::deq1Gain, 2 }, { pid::clarity, 50 }, { pid::satMode, 2 }, { pid::satDrive, 8 },
+                { pid::deessAmount, 45 }, { pid::compAmount, 50 }, { pid::compRatio, 3.5f }, { pid::reverbMix, 0 }, { pid::spaceDelay, 0 },
+                { pid::air, 20 }, { pid::limDrive, 4 }, { pid::limCeiling, -1 } } },
+
+            { "USINE", "Live Record (Zero Latency)",
+              { { pid::liveMonitor, 1 }, { pid::tuneScale, 1 }, { pid::tuneAmount, 70 }, { pid::tuneRetune, 20 },
+                { pid::compAmount, 40 }, { pid::compAttack, 8 }, { pid::reverbMix, 15 }, { pid::spaceDelay, 0 }, { pid::limDrive, 2 } } },
+
+            { "USINE", "Init / Clean Slate",
+              { { pid::liveMonitor, 0 }, { pid::deessAmount, 0 }, { pid::declickOn, 0 }, { pid::resLow, 0 }, { pid::resMid, 0 }, { pid::resHigh, 0 }, { pid::clarity, 0 },
+                { pid::tuneAmount, 0 }, { pid::satDrive, 0 }, { pid::reverbMix, 0 }, { pid::spaceDelay, 0 }, { pid::air, 0 },
+                { pid::compAmount, 0 }, { pid::deqDynamic, 0 }, { pid::deq2Gain, 0 }, { pid::deq3Gain, 0 }, { pid::limDrive, 0 } } },
         };
         return p;
     }
@@ -255,7 +302,8 @@ void T2FMasterMixProcessor::loadPreset (int index)
             const auto id = r->getParameterID();
             if (id == pid::bypass || id == pid::liveMonitor || id == pid::oversampling || id == pid::autoGain) continue;
             // le module AI FX garde ses réglages quand on change de preset
-            if (id.startsWith ("aiFx") || id.startsWith ("backverb") || id.startsWith ("reverse") || id.startsWith ("echo") || id.startsWith ("stutter") || id.startsWith ("radio")) continue;
+            if (id.startsWith ("aiFx") || id.startsWith ("backverb") || id.startsWith ("reverse") || id.startsWith ("echo") || id.startsWith ("stutter") || id.startsWith ("radio")
+                || id.startsWith ("adlib")) continue;
             r->beginChangeGesture();
             r->setValueNotifyingHost (r->getDefaultValue());
             r->endChangeGesture();

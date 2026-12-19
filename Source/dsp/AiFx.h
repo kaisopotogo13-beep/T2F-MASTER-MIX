@@ -34,6 +34,8 @@ namespace t2f::dsp
             bool panOn = false; int panDiv = 1; float panDepth = 0.7f;
             int stGrid = 2, stPattern = 255;   // grille du stutter peint
             float tsMix = 1.0f, tsDepth = 1.0f;   // profondeur : 100 % = arrêt complet, 30 % = léger ralenti
+            // v2.0c : AD-LIB (copie retardée au tempo, filtre téléphone, réverb courte, gauche / droite alterné)
+            bool adOn = false; int adDiv = 0; float adLevel = 0.7f, adVerb = 0.35f, adWidth = 0.65f;
         };
 
         static constexpr double lookSec = 2.0;     // regard en avance
@@ -54,6 +56,8 @@ namespace t2f::dsp
             for (auto& d : ec) d.prepare ((int) (sr * 4.2));
             tmpL.assign ((size_t) (sr * 3.0), 0.0f); tmpR = tmpL;
             verb.prepare (sr);
+            adVerbFx.prepare (sr);
+            adTmpL.assign ((size_t) (sr * 3.0), 0.0f); adTmpR = adTmpL;
             hop = std::max (16, (int) std::round (sr * 0.005));
             ms2.set (sr, 2.0f, 2.0f);
             duck.set (sr, 5.0f, 250.0f);
@@ -78,7 +82,7 @@ namespace t2f::dsp
             armHist.fill (0); ecGate = 0.0f; armPrev = armDone = 0; armStart.fill (0); manualBv = -1;
             std::fill (panG.begin(), panG.end(), 0.0f); for (auto& r : outR) std::fill (r.begin(), r.end(), 0.0f);
             tsActive = false; tsRead = 0.0; tsFadeIn = 0; panAmt = 0.0f;
-            phraseIdx = 0; lastFx = -(1LL << 40); stCount = 0; bvJob.active = false; endJob.active = false; startJob.active = false;
+            phraseIdx = 0; lastFx = -(1LL << 40); stCount = 0; bvJob.active = false; endJob.active = false; startJob.active = false; adJob.active = false;
             { const juce::SpinLock::ScopedLockType sl (logLock); marks.fill ({}); envHist.fill (0.0f); markW = 0; outNow = 0; inNow = 0; }
             duck.env = 0; wow = 0; crushHold[0] = crushHold[1] = 0; crushCount = 0;
         }
@@ -96,7 +100,7 @@ namespace t2f::dsp
         }
         void setTempo (double bpm) { if (bpm > 30.0 && bpm < 300.0) tempo = bpm; }
         // déclencheurs manuels (automation) : bit 0 backverb, 1 reverse, 2 écho, 3 stutter — à l'heure de l'ENTRÉE
-        void setTriggers (int bits) noexcept { armNow = bits & (15 | 32 | 64); }
+        void setTriggers (int bits) noexcept { armNow = bits & (15 | 32 | 64 | 512); }   // 512 : AD-LIB
         void setSettings (const Settings& s)
         {
             st = s;
@@ -120,7 +124,7 @@ namespace t2f::dsp
             const float tc = timeCoef (sr, 60.0f);
             gateA = timeCoef (sr, 6.0f);
             lvlA = timeCoef (sr, 20.0f);
-            lvlTarget = { fxGain (st.bvLevel), fxGain (st.rvLevel), 0.0f, fxGain (st.stLevel) };
+            lvlTarget = { fxGain (st.bvLevel), fxGain (st.rvLevel), 0.0f, fxGain (st.stLevel), fxGain (st.adLevel) };
             const int crushN = std::max (1, (int) (sr / 11025.0));
 
             for (int i = 0; i < n; ++i)
@@ -147,7 +151,7 @@ namespace t2f::dsp
                     ecGate = want + gateA * (ecGate - want);
                     const float sg = std::max (sendG[r], ecGate);
                     sl = inR[0][r] * sg; sR = inR[1][r] * sg;
-                    for (int k = 0; k < 4; ++k)
+                    for (int k = 0; k < 5; ++k)
                     {
                         lvlSm[(size_t) k] = lvlTarget[(size_t) k] + lvlA * (lvlSm[(size_t) k] - lvlTarget[(size_t) k]);
                         dl += wet[(size_t) (2 * k)][r] * lvlSm[(size_t) k]; dr += wet[(size_t) (2 * k + 1)][r] * lvlSm[(size_t) k];
@@ -201,6 +205,7 @@ namespace t2f::dsp
             }
             runStartJob();
             runBackverb();
+            runAdlib (4096);
         }
 
     private:
@@ -291,6 +296,17 @@ namespace t2f::dsp
             const int cur = st.on ? armNow : 0;
             const int rise = cur & ~armPrev, fall = armPrev & ~cur;
             for (int k = 0; k < 4; ++k) if (rise & (1 << k)) { armStart[(size_t) k] = t; armDone &= ~(1 << k); }
+            if (rise & 512) { armStart[9] = t; armDone &= ~512; adSide ^= 1; }   // chaque nouvelle zone AD-LIB change de côté
+            {
+                // AD-LIB : à la fin de la zone (ou par morceaux si elle est longue), la zone repart en copie retardée
+                const bool tooLong = (cur & 512) && ! (armDone & 512) && (double) (t - armStart[9]) >= zoneMax * sr;
+                if (((fall & 512) && ! (armDone & 512)) || tooLong)
+                {
+                    const long long a = armStart[9], b = t;
+                    if (b - a > (long long) (0.03 * sr) && a > t - L + 64) renderAdlib (a, b, adSide == 0 ? -1.0f : 1.0f);
+                    if (fall & 512) armDone |= 512; else armStart[9] = b;
+                }
+            }
             if (rise & 8) { stZone0 = t; stStep0 = 0; }
             if ((rise & 1) && ! bvJob.active)
             {
@@ -429,6 +445,66 @@ namespace t2f::dsp
                 pos += n; ++k;
             }
             addMark (3, a, b);
+        }
+
+        // AD-LIB : [a, b) repart 1/8 ou 1/4 plus tard, filtré téléphone (350 Hz – 3,5 kHz), avec une réverb courte,
+        // placé à gauche ou à droite (largeur réglable, 65 % par défaut) ; même niveau de crête que la voix x MIX.
+        // Le rendu est réparti sur plusieurs blocs audio (pas de pic de calcul) : il a ~0,4 s minimum avant d'être joué.
+        struct AdJob { bool active = false; long long a = 0, dest = 0; int len = 0, total = 0, done = 0; float gl = 1, gr = 1, verbAmt = 0.35f; };
+        AdJob adJob;
+        void renderAdlib (long long a, long long b, float side) noexcept
+        {
+            while (adJob.active) runAdlib (1 << 30);   // un rendu en cours : on le termine d'abord (rare)
+            const int len = (int) (b - a);
+            adJob = {};
+            adJob.active = true; adJob.a = a; adJob.len = len;
+            adJob.verbAmt = st.adVerb;
+            adJob.total = std::min ((int) adTmpL.size(), len + (int) ((0.15 + 0.6 * st.adVerb) * sr));
+            adJob.dest = a + (long long) ((st.adDiv == 1 ? 1.0 : 0.5) * beatSec() * sr);
+            const float p = juce::jlimit (-1.0f, 1.0f, side * st.adWidth);
+            const float ang = (p + 1.0f) * 0.25f * (float) pi;
+            adJob.gl = std::cos (ang) * 1.41421356f; adJob.gr = std::sin (ang) * 1.41421356f;
+            for (auto& f : adHp) { f.highpass (sr, 350.0, 0.7071); f.reset(); }
+            for (auto& f : adLp) { f.lowpass (sr, 3500.0, 0.7071); f.reset(); }
+            adVerbFx.setup (0.35f + 0.9f * st.adVerb, 0.35f); adVerbFx.clear();
+            runAdlib (4096);
+        }
+        void runAdlib (int maxChunk) noexcept
+        {
+            if (! adJob.active) return;
+            const float fadeN = (float) (sr * 0.006);
+            const int end = std::min (adJob.total, adJob.done + maxChunk);
+            for (int i = adJob.done; i < end; ++i)
+            {
+                float x = 0.0f;
+                if (i < adJob.len)
+                {
+                    const size_t q = (size_t) ((adJob.a + i) & mask);
+                    const float fi = std::min (1.0f, std::min ((float) i, (float) (adJob.len - i)) / fadeN);
+                    x = 0.5f * (inR[0][q] + inR[1][q]) * fi;
+                }
+                const float y = adLp[1].process (adLp[0].process (adHp[1].process (adHp[0].process (x))));
+                float vl, vr; adVerbFx.process (y, vl, vr);
+                adTmpL[(size_t) i] = y * adJob.gl + vl * adJob.verbAmt * 1.4f;
+                adTmpR[(size_t) i] = y * adJob.gr + vr * adJob.verbAmt * 1.4f;
+            }
+            adJob.done = end;
+            if (adJob.done < adJob.total) return;
+            adJob.active = false;
+            const int total = adJob.total;
+            float pkOut = 1.0e-6f;
+            for (int i = 0; i < total; ++i) pkOut = std::max ({ pkOut, std::abs (adTmpL[(size_t) i]), std::abs (adTmpR[(size_t) i]) });
+            const float gain = peakOf (adJob.a, adJob.len) / pkOut * 0.9f;
+            const int wt = wetType; wetType = 4;
+            const int fo = (int) (sr * 0.01);
+            for (int i = 0; i < total; ++i)
+            {
+                float g = gain;
+                if (i > total - fo) g *= (float) (total - i) / (float) fo;
+                addWet (adJob.dest + i, adTmpL[(size_t) i] * g, adTmpR[(size_t) i] * g);
+            }
+            wetType = wt;
+            addMark (9, adJob.dest, adJob.dest + total);
         }
 
         struct PreStutter { bool active = false; long long a = 0, b = 0; int len = 0; } preSt;
@@ -644,6 +720,12 @@ namespace t2f::dsp
             if (doEcho) scheduleSend (st.ecMode == 1 ? std::max (endJob.pStart, endJob.end - (long long) (sr * 1.2)) : endJob.ws, endJob.end);
             if (doRev) renderReverseEnd();
             if (doSt) renderStutter (endJob.end - stSlice(), stSlice(), endJob.end, false);
+            // AD-LIB automatique : la fin de phrase repart en écho « téléphone », côté alterné (une phrase sur deux en mode auto)
+            if (st.adOn && spaced (endJob.end) && (st.rate != 0 || (++adCount % 2) == 0))
+            {
+                const long long a = std::max (endJob.ws, endJob.end - (long long) (0.9 * sr));
+                if (a > outPos + 64 && endJob.end - a > (long long) (0.08 * sr)) { adSide ^= 1; renderAdlib (a, endJob.end, adSide == 0 ? -1.0f : 1.0f); }
+            }
         }
 
         bool spaced (long long at) const noexcept
@@ -957,13 +1039,13 @@ namespace t2f::dsp
 
         std::array<int, armSize> armHist {};
         int armNow = 0, armPrev = 0, armDone = 0;
-        std::array<long long, 4> armStart {};
+        std::array<long long, 10> armStart {};   // index = type de bloc (0..3, 9 AD-LIB)
         long long manualBv = -1, manualBvAt = 0;
         std::vector<float> panG;
         std::array<std::vector<float>, 2> outR;
         bool tsActive = false; long long tsStart = 0; double tsRead = 0.0, tsZone = 1.0; int tsFadeIn = 0; float panAmt = 0.0f;
         float ecGate = 0.0f, gateA = 0.99f, lvlA = 0.99f;
-        std::array<float, 4> lvlTarget {};
+        std::array<float, 5> lvlTarget {};   // 0 backverb, 1 reverse, 2 (écho), 3 stutter, 4 ad-lib
         struct BvJob { bool active = false; long long start = 0; int len = 0, grab = 0, done = 0; float pk = 0; };
         struct StartJob { bool active = false, bv = false, rv = false, st = false; long long start = 0, readyAt = 0; double gap = 0; int bvLen = 0, rvLen = 0, stLen = 0, stReps = 0; };
         struct EndJob { bool active = false; long long ws = 0, end = 0, pStart = 0; int idx = 0; };
@@ -974,8 +1056,11 @@ namespace t2f::dsp
         long long lastFx = -(1LL << 40); int stCount = 0;
         long long t = 0, mask = 0, phraseStart = 0, lastOnset = 0, lastActive = 0, silence = 1000000, silenceBefore = 0;
         std::array<std::vector<float>, 2> inR;
-        std::array<std::vector<float>, 8> wet;   // 4 effets x 2 canaux : le volume s'applique à la lecture (réglage instantané)
-        std::array<float, 4> lvlSm {};
+        std::array<std::vector<float>, 10> wet;   // 5 effets x 2 canaux : le volume s'applique à la lecture (réglage instantané)
+        std::array<float, 5> lvlSm {};
+        std::array<Biquad, 2> adHp, adLp;   // filtre téléphone de l'ad-lib
+        int adSide = 0, adCount = 0;
+        std::vector<float> adTmpL, adTmpR;   // tampons propres à l'ad-lib (le backverb garde les siens entre deux blocs)
         int wetType = 0;
         std::vector<float> dryG, sendG, tmpL, tmpR;
         std::array<DelayLine, 2> ec;
@@ -984,7 +1069,7 @@ namespace t2f::dsp
         float e2 = 0, speechRef = -50.0f, floorDb = -80.0f, ecTime = 0, wow = 0, crushHold[2] { 0, 0 };
         bool inPhrase = false;
         Envelope ms2, duck;
-        RenderVerb verb;
+        RenderVerb verb, adVerbFx;
         BvJob bvJob;
         StartJob startJob;
         EndJob endJob;

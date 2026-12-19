@@ -190,5 +190,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     F (pid::radioDrive,  "Radio Saturation", pct, 50.0f, fmtPct);
     F (pid::radioNoise,  "Radio Bruit", pct, 30.0f, fmtPct);
 
+    // ---- v2.0c
+    F (pid::unmask,      "Unmask (sidechain instru)", pct, 0.0f, fmtPct);
+    F (pid::satMix,      "Saturation Mix", pct, 100.0f, fmtPct);
+    F (pid::dblMix,      "Doubleur Mix", pct, 100.0f, fmtPct);
+    F (pid::spaceMix,    "Espace Vocal Mix", pct, 100.0f, fmtPct);
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { pid::chainOrder, 1 }, juce::String::fromUTF8 ("Ordre de la chaîne"), 0, 119, 0,
+        AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int)
+        {
+            const auto o = t2f::chainFromIndex (v); juce::StringArray s;
+            for (int b : o) s.add (t2f::chainBlockName (b));
+            return s.joinIntoString (" > ");
+        })));
+    B (pid::adOn,        "Ad-lib (fins de phrases)", false);
+    B (pid::adTrig,      juce::String::fromUTF8 ("Ad-lib Déclencher"), false);
+    C (pid::adDiv,       juce::String::fromUTF8 ("Ad-lib Retard"), adDivs(), 0);
+    F (pid::adLevel,     "Ad-lib Niveau", pct, 70.0f, fmtPct);
+    F (pid::adVerb,      juce::String::fromUTF8 ("Ad-lib Réverb"), pct, 35.0f, fmtPct);
+    F (pid::adWidth,     "Ad-lib Gauche / Droite", pct, 65.0f, fmtPct);
+    B (pid::enAdlib,     "Ad-lib actif", true);
+
     return layout;
 }

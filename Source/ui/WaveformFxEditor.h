@@ -36,6 +36,7 @@ namespace t2f::ui
                 case 6:         return juce::Colour (0xff5ef2a0);   // auto-pan
                 case 7:         return juce::Colour (0xffe8ecf4);   // refrain
                 case 8:         return juce::Colour (0xff9b51e0);   // demon
+                case 9:         return juce::Colour (0xffc6ff3d);   // ad-lib (vert citron)
                 default:        return juce::Colours::white;
             }
         }
@@ -52,6 +53,7 @@ namespace t2f::ui
                 case 6: return "AUTO-PAN";
                 case 7: return tr ("CHORUS", "REFRAIN");
                 case 8: return "DEMON";
+                case 9: return "AD-LIB";
                 default: return {};
             }
         }

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Theme.h"
+#include "../Params.h"
 
 namespace t2f::ui
 {
@@ -561,6 +562,144 @@ namespace t2f::ui
         std::unique_ptr<juce::ParameterAttachment> attachment;
         juce::Colour accent;
         int value = 255;
+    };
+
+    //==========================================================================
+    // Pastille réglable « MIX 100 % » : glisser vers le haut / la droite pour monter, double-clic = valeur d'usine.
+    // Prend peu de place : pour les MIX de modules et UNMASK. glow() (optionnel) allume la pastille (activité).
+    class ValuePill : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        ValuePill (APVTS& s, const juce::String& id, const juce::String& label, juce::Colour c) : accent (c), text (label)
+        {
+            param = s.getParameter (id);
+            attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, s.undoManager);
+            attachment->sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);
+        }
+        std::function<float()> glow;       // 0..1 : intensité de l'activité affichée
+        std::function<juce::String()> extra; // petit texte à droite (ex. « SC »)
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat().reduced (1.0f);
+            const float rad = r.getHeight() * 0.5f;
+            const float v = param->getValue();
+            g.setColour (juce::Colour (0xff12151c)); g.fillRoundedRectangle (r, rad);
+            // remplissage = valeur
+            g.saveState();
+            g.reduceClipRegion (r.withWidth (r.getWidth() * v).toNearestInt());
+            g.setColour (accent.withAlpha (0.22f)); g.fillRoundedRectangle (r, rad);
+            g.restoreState();
+            const float gl = glow ? juce::jlimit (0.0f, 1.0f, glow()) : 0.0f;
+            if (gl > 0.02f) neonBox (g, r, rad, accent, 0.35f + 0.65f * gl);
+            else { g.setColour (accent.withAlpha (dragging ? 0.95f : 0.55f)); g.drawRoundedRectangle (r, rad, 1.2f); }
+            g.setFont (font (std::min (15.0f, r.getHeight() * 0.62f), W::bold));
+            auto tr8 = r.reduced (rad * 0.8f, 0);
+            juce::String ex = extra ? extra() : juce::String();
+            if (ex.isNotEmpty())
+            {
+                g.setColour (accent.withAlpha (0.8f));
+                g.drawText (ex, tr8.removeFromRight (tr8.getHeight() * 1.4f), juce::Justification::centredRight);
+            }
+            g.setColour (col::text);
+            g.drawText (text + "  " + param->getCurrentValueAsText(), tr8, juce::Justification::centredLeft);
+        }
+        void mouseDown (const juce::MouseEvent&) override { start = param->getValue(); dragging = true; attachment->beginGesture(); repaint(); }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            const float d = (float) (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) / (e.mods.isShiftDown() ? 800.0f : 200.0f);
+            attachment->setValueAsPartOfGesture (param->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, start + d)));
+        }
+        void mouseUp (const juce::MouseEvent&) override { dragging = false; attachment->endGesture(); repaint(); }
+        void mouseDoubleClick (const juce::MouseEvent&) override { attachment->setValueAsCompleteGesture (param->convertFrom0to1 (param->getDefaultValue())); }
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+        {
+            attachment->setValueAsCompleteGesture (param->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, param->getValue() + w.deltaY * 0.1f)));
+        }
+    private:
+        juce::RangedAudioParameter* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> attachment;
+        juce::Colour accent;
+        juce::String text;
+        float start = 0.0f;
+        bool dragging = false;
+    };
+
+    //==========================================================================
+    // ROUTING : les 5 grands blocs en pastilles, glisser-déposer pour changer l'ordre de la chaîne
+    // (paramètre « ordre » 0..119 ; le son bascule pendant un fondu de 10 ms, sans clic). Double-clic = ordre d'usine.
+    class RoutingBar : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        RoutingBar (APVTS& s, const juce::String& id)
+        {
+            param = s.getParameter (id);
+            attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
+            {
+                if (dragIdx < 0) order = t2f::chainFromIndex (juce::roundToInt (v));
+                repaint();
+            }, s.undoManager);
+            attachment->sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        }
+        juce::String title = "ROUTING";
+        void paint (juce::Graphics& g) override
+        {
+            const auto r = getLocalBounds().toFloat();
+            g.setFont (font (16.0f, W::bold)); g.setColour (col::label);
+            g.drawText (title, juce::Rectangle<float> (r.getX(), r.getY(), labelW - 8, r.getHeight()), juce::Justification::centredLeft);
+            static const juce::uint32 cols[5] = { 0xff3fe0e6, 0xffb06cff, 0xffffa53a, 0xffff4fc4, 0xff5ef2a0 };
+            for (int k = 0; k < 5; ++k)
+            {
+                auto cr = chipRect (k);
+                if (k == dragIdx) cr = cr.withX (juce::jlimit (chipRect (0).getX(), chipRect (4).getX(), dragX));
+                const auto c = juce::Colour (cols[(size_t) order[(size_t) k]]);
+                g.setColour (juce::Colour (0xff141821)); g.fillRoundedRectangle (cr, 8.0f);
+                if (k == dragIdx) neonBox (g, cr, 8.0f, c, 1.0f);
+                else { g.setColour (c.withAlpha (0.75f)); g.drawRoundedRectangle (cr, 8.0f, 1.4f); }
+                g.setFont (font (14.0f, W::bold)); g.setColour (c);
+                g.drawFittedText (juce::String (k + 1) + ". " + t2f::chainBlockName (order[(size_t) k]), cr.reduced (6, 0).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+                if (k < 4)
+                {
+                    const auto a = chipRect (k);
+                    g.setColour (col::dim);
+                    g.drawText (juce::String::fromUTF8 ("›"), juce::Rectangle<float> (a.getRight(), a.getY(), gap, a.getHeight()), juce::Justification::centred);
+                }
+            }
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            dragIdx = -1;
+            for (int k = 0; k < 5; ++k) if (chipRect (k).contains (e.position)) dragIdx = k;
+            if (dragIdx >= 0) { grabOff = e.position.x - chipRect (dragIdx).getX(); dragX = chipRect (dragIdx).getX(); }
+            repaint();
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragIdx < 0) return;
+            dragX = e.position.x - grabOff;
+            // échange avec la pastille voisine dès qu'on dépasse son milieu
+            const int target = juce::jlimit (0, 4, (int) std::floor ((dragX + chipW() * 0.5f - chipRect (0).getX()) / (chipW() + gap)));
+            if (target != dragIdx) { std::swap (order[(size_t) target], order[(size_t) dragIdx]); dragIdx = target; }
+            repaint();
+        }
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (dragIdx < 0) return;
+            dragIdx = -1;
+            attachment->setValueAsCompleteGesture ((float) t2f::chainToIndex (order));
+            repaint();
+        }
+        void mouseDoubleClick (const juce::MouseEvent&) override { attachment->setValueAsCompleteGesture (0.0f); }
+    private:
+        static constexpr float labelW = 104.0f, gap = 18.0f;
+        float chipW() const { return ((float) getWidth() - labelW - 4 * gap) / 5.0f; }
+        juce::Rectangle<float> chipRect (int k) const { return { labelW + k * (chipW() + gap), 2.0f, chipW(), (float) getHeight() - 4.0f }; }
+        juce::RangedAudioParameter* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> attachment;
+        std::array<int, 5> order { 0, 1, 2, 3, 4 };
+        int dragIdx = -1;
+        float dragX = 0, grabOff = 0;
     };
 
     class HeaderButton : public juce::Button

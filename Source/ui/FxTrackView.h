@@ -24,7 +24,7 @@ namespace t2f::ui
 
         std::array<juce::Colour, FxTrack::numTypes> colours {
             juce::Colour (0xff3fe0e6), juce::Colour (0xffb06cff), juce::Colour (0xff3aa8ff), juce::Colour (0xffffa53a), juce::Colour (0xffff4fc4),
-            juce::Colour (0xffffd84a), juce::Colour (0xff5ef2a0), juce::Colour (0xffe8ecf4) };
+            juce::Colour (0xffffd84a), juce::Colour (0xff5ef2a0), juce::Colour (0xffe8ecf4), juce::Colour (0xff9b51e0), juce::Colour (0xffc6ff3d) };
         bool follow = true;
 
         void clearAll() { blocks.clear(); commit(); }
@@ -37,8 +37,8 @@ namespace t2f::ui
 
             const auto lane0 = lanesArea();
             const float lh = laneH();
-            static const char* names[2][8] = { { "BACKVERB", "REVERSE", "ECHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "CHORUS" },
-                                               { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "REFRAIN" } };
+            static const char* names[2][FxTrack::numTypes] = { { "BACKVERB", "REVERSE", "ECHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "CHORUS", "DEMON", "AD-LIB" },
+                                               { "BACKVERB", "REVERSE", "ÉCHO", "STUTTER", "RADIO", "TAPE STOP", "AUTO-PAN", "REFRAIN", "DEMON", "AD-LIB" } };
             // étiquettes
             for (int k = 0; k < FxTrack::numTypes; ++k)
             {

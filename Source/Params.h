@@ -148,6 +148,19 @@ namespace pid
     inline constexpr auto radioMix      = "radioMix";
     inline constexpr auto radioDrive    = "radioDrive";
     inline constexpr auto radioNoise    = "radioNoise";
+    // v2.0c : sidechain d'instru (UNMASK), MIX par module, ordre de chaîne, AD-LIB
+    inline constexpr auto unmask        = "unmaskAmount";
+    inline constexpr auto satMix        = "saturationMix";
+    inline constexpr auto dblMix        = "doublerMix";
+    inline constexpr auto spaceMix      = "spaceMix";
+    inline constexpr auto chainOrder    = "chainOrder";
+    inline constexpr auto adOn          = "adlibOn";
+    inline constexpr auto adTrig        = "adlibTrigger";
+    inline constexpr auto adDiv         = "adlibDivision";
+    inline constexpr auto adLevel       = "adlibLevel";
+    inline constexpr auto adVerb        = "adlibReverb";
+    inline constexpr auto adWidth       = "adlibWidth";
+    inline constexpr auto enAdlib       = "fxAdlibEnable";
 }
 
 namespace t2f
@@ -186,6 +199,42 @@ namespace t2f
         return s;
     }
     inline juce::StringArray tsLengths()  { return { "1/4 temps", "1/2 temps", "1 temps", "2 temps", "1 mesure", "Tout le bloc" }; }
+    inline juce::StringArray adDivs()     { return { "1/8", "1/4" }; }
+    // ordre des 5 grands blocs : 0 RESTORE, 1 PITCH, 2 SATURATION, 3 COMPRESSEUR, 4 EQ / AIR
+    // codé en un seul nombre 0..119 (permutation) : automatisable, jamais d'ordre invalide
+    inline std::array<int, 5> chainFromIndex (int idx)
+    {
+        idx = juce::jlimit (0, 119, idx);
+        std::array<int, 5> left { 0, 1, 2, 3, 4 }, out {};
+        int n = 5, f = 24;
+        for (int k = 0; k < 5; ++k)
+        {
+            const int q = idx / f; idx %= f;
+            out[(size_t) k] = left[(size_t) q];
+            for (int j = q; j < n - 1; ++j) left[(size_t) j] = left[(size_t) j + 1];
+            --n; if (n > 0) f /= n;
+        }
+        return out;
+    }
+    inline int chainToIndex (const std::array<int, 5>& order)
+    {
+        std::array<int, 5> left { 0, 1, 2, 3, 4 };
+        int n = 5, f = 24, idx = 0;
+        for (int k = 0; k < 5; ++k)
+        {
+            int q = 0; while (q < n && left[(size_t) q] != order[(size_t) k]) ++q;
+            if (q >= n) return 0;
+            idx += q * f;
+            for (int j = q; j < n - 1; ++j) left[(size_t) j] = left[(size_t) j + 1];
+            --n; if (n > 0) f /= n;
+        }
+        return idx;
+    }
+    inline juce::String chainBlockName (int b)
+    {
+        static const char* n[5] = { "RESTORE", "PITCH", "SATURATION", "COMP", "EQ / AIR" };
+        return n[juce::jlimit (0, 4, b)];
+    }
     inline juce::StringArray stGrids()    { return { "1/4", "1/8", "1/16", "1/32", "1/8 T" }; }   // 1/8 T : triolet, 3 par temps
     inline juce::StringArray panDivs()    { return { "1/2", "1/4", "1/8", "1/16" }; }
     inline juce::StringArray keyNames()   { return { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" }; }

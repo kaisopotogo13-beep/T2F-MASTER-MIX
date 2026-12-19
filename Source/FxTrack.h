@@ -20,7 +20,7 @@ namespace t2f
     class FxTrack
     {
     public:
-        static constexpr int numTypes = 9, maxBlocks = 512;   // + 5 tape stop, 6 auto-pan, 7 refrain, 8 demon
+        static constexpr int numTypes = 10, maxBlocks = 512;   // + 5 tape stop, 6 auto-pan, 7 refrain, 8 demon, 9 ad-lib
         static constexpr int envPerQn = 32, envSize = envPerQn * 4 * 1500;   // 32 points par temps (haute définition), 1500 mesures
 
         // ---- interface (fil de l'interface)

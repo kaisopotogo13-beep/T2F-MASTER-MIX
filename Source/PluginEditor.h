@@ -164,6 +164,9 @@ private:
     float uiScale = 0.65f;
     void setLanguage (int l);
     juce::OwnedArray<t2f::ui::PowerButton> powerBtns;
+    // v2.0c : MIX des modules, UNMASK (sidechain d'instru), ordre de la chaîne
+    std::unique_ptr<t2f::ui::ValuePill> satMixPill, dblMixPill, spaceMixPill, unmaskPill;
+    std::unique_ptr<t2f::ui::RoutingBar> routing;
     juce::String toast;
     juce::int64 toastUntil = 0;
 

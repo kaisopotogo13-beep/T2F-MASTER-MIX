@@ -13,6 +13,7 @@
 #include "dsp/AiFx.h"
 #include "dsp/Radio.h"
 #include "dsp/Demon.h"
+#include "dsp/Unmask.h"
 #include "FxTrack.h"
 
 // Tampon circulaire sans verrou : audio -> interface (spectre)
@@ -103,6 +104,9 @@ public:
     std::atomic<float> cpuLoad { 0.0f };
     const t2f::dsp::SpectralCleaner& spectral() const { return spectralCleaner; }
     const t2f::dsp::DynamicEQ& dynEq() const { return dynamicEq; }
+    float unmaskBoostDb() const { return unmask.boostDisplay.load(); }
+    float unmaskConflict() const { return unmask.masking.load(); }
+    std::atomic<bool> sidechainConnected { false };
     double getCurrentSampleRate() const { return sr; }
     int getTotalLatency() const { return totalLatency; }
     void getAiDisplay (t2f::dsp::AiFx::Display& d) const { aifx.getDisplay (d); }
@@ -124,7 +128,8 @@ private:
       pEcOn, pEcMode, pEcStyle, pEcSync, pEcDiv, pEcMs, pEcFb, pEcLevel, pEcPing, pEcLow, pEcHigh, pEcDuck,
       pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel,
       pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pBypClean, pBypPitch, pBypDyn, pBypSpace, pBypFinal, pCompMix, pTuneKey, pTuneType, pRetune, pHuman, pTsTrig, pTsLen, pTsCurve, pPanOn, pPanTrig, pPanDiv, pPanDepth, pRefTrig, pRefSpread, pRefReverb, pRefWidth, pRefAir, pRefDrive, pRadioType, pRadioMix, pRadioDrive, pRadioNoise,
-      pEnEcho, pEnBlue, pEnStutter, pEnTape, pEnDemon, pEnRadio, pTsMix, pTsDepth, pStGrid, pStPattern, pDemonTrig, pDemonPitch, pDemonMix, pDemonDrive;
+      pEnEcho, pEnBlue, pEnStutter, pEnTape, pEnDemon, pEnRadio, pTsMix, pTsDepth, pStGrid, pStPattern, pDemonTrig, pDemonPitch, pDemonMix, pDemonDrive,
+      pUnmask, pSatMix, pDblMix, pSpaceMix, pChain, pAdOn, pAdTrig, pAdDiv, pAdLevel, pAdVerb, pAdWidth, pEnAdlib;
 
     double sr = 48000.0;
     double chunkPpqOffset = 0.0;   // décalage de position quand l'hôte envoie un très grand bloc
@@ -148,6 +153,7 @@ private:
     t2f::dsp::AiFx aifx;
     t2f::dsp::RadioFx radio;
     t2f::dsp::DemonFx demon;
+    t2f::dsp::Unmask unmask;
     int fxEnableMask() const noexcept;
     t2f::dsp::TruePeakLimiter limiter;
     t2f::dsp::LoudnessMeter inLoud, preLoud, outLoud;
@@ -161,7 +167,8 @@ private:
     bool liveActive = false;
     int osActive = 2;
     bool aiActive = false;
-    int fadeState = 0;          // 0 = normal, 1 = fondu de sortie en cours
+    int fadeState = 0;          // 0 = normal, 1 = fondu de sortie en cours, 2 = silence le temps de vider les modules (nouvel ordre)
+    int holdSamples = 0;
     juce::SmoothedValue<float> modeFade;   // fondu de bascule (10 ms, indépendant de la taille du bloc)
 
     // bypass d'un grand module : fondu entre le traité et le direct retardé de la latence du module
@@ -172,9 +179,10 @@ private:
         void prepare (double sr, int maxLat) { for (auto& x : d) x.prepare (maxLat); wet.reset (sr, 0.03); wet.setCurrentAndTargetValue (1.0f); }
         void reset() { for (auto& x : d) x.reset(); }
         void capture (float* const* data, int nch, int n) noexcept { for (int c = 0; c < nch; ++c) for (int i = 0; i < n; ++i) d[(size_t) c].push (data[c][i]); }
-        void mix (float* const* data, int nch, int n, int lat, bool bypassed) noexcept
+        // amount : MIX du module (1 = 100 % traité) ; bypass = 0 ; transitions lissées (30 ms)
+        void mix (float* const* data, int nch, int n, int lat, bool bypassed, float amount = 1.0f) noexcept
         {
-            wet.setTargetValue (bypassed ? 0.0f : 1.0f);
+            wet.setTargetValue (bypassed ? 0.0f : juce::jlimit (0.0f, 1.0f, amount));
             if (! wet.isSmoothing() && wet.getCurrentValue() >= 1.0f) return;
             for (int i = 0; i < n; ++i)
             {
@@ -183,7 +191,12 @@ private:
             }
         }
     };
-    GroupBypass gbClean, gbPitch, gbDyn, gbSpace, gbFinal;
+    GroupBypass gbClean, gbPitch, gbSat, gbComp, gbEq, gbSpace, gbFinal, mixDbl, mixSpace;
+    // ordre des 5 grands blocs (RESTORE, PITCH, SATURATION, COMPRESSEUR, EQ / AIR) : tableau fixe, changé pendant un fondu
+    std::array<int, 5> activeOrder { 0, 1, 2, 3, 4 };
+    int activeOrderIdx = 0;
+    void runBlock (int block, juce::AudioBuffer<float>& buffer, float* const* data, int nch, int n,
+                   const float* const* sc, int scCh, int& latSoFar) noexcept;
     juce::SmoothedValue<float> bypassSm, autoGainSm;
     float autoGainDb = 0.0f;
     int limiterLookahead = 0;
