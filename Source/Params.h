@@ -184,7 +184,7 @@ namespace t2f
         s.add ("KEY + SCALE");   // 26 : tonalité + gamme libres (v2.0)
         return s;
     }
-    inline juce::StringArray tsLengths()  { return { "1/4 temps", "1/2 temps", "1 temps", "2 temps", "1 mesure" }; }
+    inline juce::StringArray tsLengths()  { return { "1/4 temps", "1/2 temps", "1 temps", "2 temps", "1 mesure", "Tout le bloc" }; }
     inline juce::StringArray stGrids()    { return { "1/4", "1/8", "1/16", "1/32" }; }
     inline juce::StringArray panDivs()    { return { "1/2", "1/4", "1/8", "1/16" }; }
     inline juce::StringArray keyNames()   { return { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" }; }

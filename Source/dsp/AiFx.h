@@ -237,11 +237,18 @@ namespace t2f::dsp
             const int a = armAt (o);
 
             // ---- TAPE STOP : la lecture ralentit jusqu'à l'arrêt, puis silence jusqu'à la fin de la zone
-            if ((a & 32) && ! tsActive) { tsActive = true; tsStart = o; tsRead = 0.0; tsFadeIn = 0; }
+            if ((a & 32) && ! tsActive)
+            {
+                tsActive = true; tsStart = o; tsRead = 0.0; tsFadeIn = 0;
+                // « tout le bloc » : la fin du bloc est déjà connue (l'IA lit 2 s à l'avance)
+                long long k = 0;
+                while (o + k < t && (armAt (o + k) & 32)) k += hop;
+                tsZone = (double) std::max<long long> (hop, k);
+            }
             if (! (a & 32) && tsActive) { tsActive = false; tsFadeIn = std::max (16, (int) (sr * 0.008)); }
             if (tsActive)
             {
-                const double len = std::max (64.0, beatSec() * tsBeats[juce::jlimit (0, 4, st.tsLen)] * sr);
+                const double len = st.tsLen >= 5 ? std::max (64.0, tsZone) : std::max (64.0, beatSec() * tsBeats[juce::jlimit (0, 4, st.tsLen)] * sr);
                 const double prog = std::min (1.0, (double) (o - tsStart) / len);
                 // courbe : 0 = linéaire, 1 = freine d'un coup à la fin
                 const double speed = std::pow (1.0 - prog, 0.6 + 1.6 * st.tsCurve);
@@ -842,7 +849,7 @@ namespace t2f::dsp
         long long manualBv = -1, manualBvAt = 0;
         std::vector<float> panG;
         std::array<std::vector<float>, 2> outR;
-        bool tsActive = false; long long tsStart = 0; double tsRead = 0.0; int tsFadeIn = 0; float panAmt = 0.0f;
+        bool tsActive = false; long long tsStart = 0; double tsRead = 0.0, tsZone = 1.0; int tsFadeIn = 0; float panAmt = 0.0f;
         float ecGate = 0.0f, gateA = 0.99f, lvlA = 0.99f;
         std::array<float, 4> lvlTarget {};
         struct BvJob { bool active = false; long long start = 0; int len = 0, grab = 0, done = 0; float pk = 0; };

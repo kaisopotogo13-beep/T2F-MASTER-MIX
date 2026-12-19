@@ -34,7 +34,8 @@ namespace t2f::ui
             { "ENABLE AI FX", "ACTIVER AI FX" }, { "ECHO", "ÉCHO" }, { "TRIGGER", "DÉCLENCHER" },
             { "FX TRACK", "PISTE FX" }, { "AI DETECTION", "DÉTECTION IA" }, { "FOLLOW", "SUIVRE" },
             { "CLEAR ALL", "EFFACER TOUT" }, { "CLOSE", "FERMER" }, { "VOICE FX", "EFFETS VOIX" }, { "AUTO-PAN", "AUTO-PAN" },
-            { "TAPE STOP", "TAPE STOP" }, { "REFRAIN", "REFRAIN" }, { "RADIO", "RADIO" },
+            { "TAPE STOP", "TAPE STOP" }, { "SELECT", "SÉLECTION" }, { "PENCIL", "CRAYON" }, { "ERASER", "GOMME" },
+            { "AUTO AI", "AUTO IA" }, { "LIVE AI", "IA EN DIRECT" }, { "MAIN", "MAIN" }, { "REFRAIN", "REFRAIN" }, { "RADIO", "RADIO" },
             { "TAPE STOP / AUTO-PAN / CHORUS", "TAPE STOP / AUTO-PAN / REFRAIN" }, { "CHROMATIC", "CHROMATIQUE" }, { "KEY + SCALE", "TONALITÉ + GAMME" }, { "ON", "ON" }, { "OFF", "OFF" },
         };
         auto it = m.find (en);
@@ -70,7 +71,7 @@ namespace t2f::ui
             { "Auto (IA)", "Auto (AI)" }, { juce::String::fromUTF8 ("Toutes les phrases"), "Every phrase" },
             { "1 phrase sur 2", "Every 2nd phrase" }, { "1 phrase sur 4", "Every 4th phrase" }, { juce::String::fromUTF8 ("Manuel (déclencheurs)"), "Manual (triggers)" },
             { "Radio", "Radio" }, { juce::String::fromUTF8 ("Téléphone"), "Telephone" }, { juce::String::fromUTF8 ("Mégaphone"), "Megaphone" }, { "Talkie-walkie", "Walkie-talkie" },
-            { "1/4 temps", "1/4 beat" }, { "1/2 temps", "1/2 beat" }, { "1 temps", "1 beat" }, { "2 temps", "2 beats" }, { "1 mesure", "1 bar" },
+            { "1/4 temps", "1/4 beat" }, { "1/2 temps", "1/2 beat" }, { "1 temps", "1 beat" }, { "2 temps", "2 beats" }, { "1 mesure", "1 bar" }, { "Tout le bloc", "Whole block" }, { "Libre", "Free" },
             { "Majeure", "Major" }, { "Mineure", "Minor" }, { "Mineure harmonique", "Harmonic minor" }, { "Penta majeure", "Major pentatonic" },
             { "Penta mineure", "Minor pentatonic" }, { "Blues", "Blues" }, { "Dorien", "Dorian" }, { "Phrygien", "Phrygian" }, { "Chromatique", "Chromatic" },
         };

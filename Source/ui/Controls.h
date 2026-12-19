@@ -491,6 +491,78 @@ namespace t2f::ui
         juce::Colour accent;
     };
 
+    //==========================================================================
+    // LED marche / arrêt d'un effet (paramètre booléen : allumé = actif)
+    class ParamLed : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        ParamLed (APVTS& s, const juce::String& id, juce::Colour c) : accent (c)
+        {
+            param = s.getParameter (id);
+            attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, s.undoManager);
+            attachment->sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+        bool isOn() const { return param->getValue() > 0.5f; }
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat().reduced (3.0f);
+            const float d = std::min (r.getWidth(), r.getHeight());
+            r = r.withSizeKeepingCentre (d, d);
+            if (isOn())
+            {
+                juce::ColourGradient glow (accent.withAlpha (0.55f), r.getCentreX(), r.getCentreY(), accent.withAlpha (0.0f), r.getCentreX() + d, r.getCentreY(), true);
+                g.setGradientFill (glow); g.fillEllipse (r.expanded (d * 0.6f));
+                g.setColour (accent); g.fillEllipse (r);
+                g.setColour (juce::Colours::white.withAlpha (0.7f)); g.fillEllipse (r.reduced (d * 0.32f).translated (-d * 0.08f, -d * 0.08f));
+            }
+            else { g.setColour (juce::Colour (0xff2a303c)); g.fillEllipse (r); g.setColour (accent.withAlpha (0.35f)); g.drawEllipse (r, 1.2f); }
+        }
+        void mouseDown (const juce::MouseEvent&) override { attachment->setValueAsCompleteGesture (isOn() ? 0.0f : 1.0f); }
+    private:
+        juce::RangedAudioParameter* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> attachment;
+        juce::Colour accent;
+    };
+
+    //==========================================================================
+    // Grille de 8 pas du STUTTER (bits du paramètre « motif »)
+    class StepGrid : public juce::Component
+    {
+    public:
+        StepGrid (APVTS& s, const juce::String& id, juce::Colour c) : accent (c)
+        {
+            param = s.getParameter (id);
+            attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v) { value = juce::roundToInt (v); repaint(); }, s.undoManager);
+            attachment->sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+        void paint (juce::Graphics& g) override
+        {
+            const float w = (float) getWidth() / 8.0f;
+            for (int k = 0; k < 8; ++k)
+            {
+                auto r = juce::Rectangle<float> (k * w, 0, w, (float) getHeight()).reduced (4.0f);
+                const bool on = (value >> k) & 1;
+                g.setColour (on ? accent.withAlpha (0.85f) : juce::Colour (0xff222833)); g.fillRoundedRectangle (r, 6.0f);
+                g.setColour (on ? accent : accent.withAlpha (0.35f)); g.drawRoundedRectangle (r, 6.0f, 1.4f);
+                g.setFont (font (14.0f, W::bold)); g.setColour (on ? juce::Colour (0xff15181f) : col::dim);
+                g.drawText (juce::String (k + 1), r, juce::Justification::centred);
+            }
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const int k = juce::jlimit (0, 7, (int) (e.position.x / ((float) getWidth() / 8.0f)));
+            value ^= (1 << k);
+            attachment->setValueAsCompleteGesture ((float) value);
+        }
+    private:
+        juce::RangedAudioParameter* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> attachment;
+        juce::Colour accent;
+        int value = 255;
+    };
+
     class HeaderButton : public juce::Button
     {
     public:

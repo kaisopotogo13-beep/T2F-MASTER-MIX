@@ -3,6 +3,7 @@
 #include <juce_opengl/juce_opengl.h>
 #include "PluginProcessor.h"
 #include "ui/FxTrackView.h"
+#include "ui/WaveformFxEditor.h"
 #include "ui/Displays.h"
 #include "License.h"
 
@@ -69,6 +70,7 @@ private:
     };
 
     // panneau AI FX (effets automatiques)
+    // ONGLET AI FX : éditeur peint (forme d'onde + blocs de couleur), rack de 6 cartes, inspecteur
     struct AiFxPanel : public juce::Component
     {
         explicit AiFxPanel (T2FMasterMixEditor& e);
@@ -77,38 +79,47 @@ private:
         void resized() override;
         void mouseDown (const juce::MouseEvent&) override {}
         T2FMasterMixEditor& ed;
-        struct K { juce::String id; const char* label; int col, row; };
-        std::vector<K> kspec;
-        juce::OwnedArray<t2f::ui::ImageKnob> knobs;
-        juce::OwnedArray<t2f::ui::ChoicePicker> pickers;
-        std::vector<std::pair<juce::String, juce::Rectangle<int>>> pickerSpec;
-        juce::OwnedArray<t2f::ui::NeonCheck> checks;
-        std::vector<juce::Rectangle<int>> checkRects;
-        t2f::ui::HeaderButton closeBtn { juce::String::fromUTF8 ("FERMER") };
-        // page 0 : AI FX (4 colonnes) ; page 1 : RADIO
-        int page = 0;   // 0 : PISTE FX, 1 : DÉTECTION IA (affichage du haut)
-        std::unique_ptr<t2f::ui::FxTrackView> trackView;
-        t2f::ui::HeaderButton tabTrack { "FX TRACK" }, tabDetect { "AI DETECTION" },
-                              followBtn { "FOLLOW" }, zoomOut { juce::String::fromUTF8 ("−") }, zoomIn { "+" }, clearBtn { "CLEAR ALL" };
-        void setPage (int p);
-        // boutons DÉCLENCHER (paramètres automatisables)
-        struct ParamPill : public t2f::ui::HeaderButton
+
+        std::unique_ptr<t2f::ui::WaveformFxEditor> wave;
+        t2f::ui::HeaderButton toolSel { "SELECT" }, toolPen { "PENCIL" }, toolErase { "ERASER" }, snapBtn { "snap" },
+                              autoBtn { "AUTO AI" }, clearBtn { "CLEAR ALL" }, followBtn { "FOLLOW" }, zoomOut { juce::String::fromUTF8 ("−") }, zoomIn { "+" };
+        std::unique_ptr<t2f::ui::NeonCheck> aiLive;
+        std::unique_ptr<t2f::ui::ChoicePicker> aiRate;
+        std::unique_ptr<t2f::ui::ImageKnob> aiAmount;
+
+        // rack : 0 THROW/ÉCHO, 1 REVERSE/BACKVERB, 2 STUTTER, 3 TAPE STOP, 4 DEMON, 5 RADIO ; 6 REFRAIN, 7 AUTO-PAN (inspecteur seulement)
+        struct Card : public juce::Component
         {
-            ParamPill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& cap) : HeaderButton (cap)
-            { setClickingTogglesState (true); att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, id, *this); }
-            std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> att;
+            Card (AiFxPanel& p, int index);
+            void paint (juce::Graphics&) override;
+            void resized() override;
+            void mouseDown (const juce::MouseEvent&) override { owner.select (idx); }
+            void rebindMix();
+            AiFxPanel& owner; int idx;
+            std::unique_ptr<t2f::ui::ParamLed> led;
+            std::unique_ptr<t2f::ui::ImageKnob> mix;
+            juce::String mixId;
         };
-        juce::OwnedArray<ParamPill> trig;
-        // page RADIO
-        std::unique_ptr<t2f::ui::NeonCheck> radioCheck;
-        std::unique_ptr<t2f::ui::ChoicePicker> radioPicker;
-        juce::OwnedArray<t2f::ui::ImageKnob> radioKnobs;
-        juce::StringArray radioKnobIds, radioKnobLabels;
-        // colonnes : page 0 = effets voix (5), page 1 = tape stop / auto-pan / refrain
-        int colPage = 0;
-        void setColPage (int p);
-        std::vector<int> pickerCol, checkCol;
-        t2f::ui::HeaderButton tabVoice { "VOICE FX" }, tabCreative { "TAPE STOP / AUTO-PAN / CHORUS" };
+        juce::OwnedArray<Card> cards;
+        int selected = 0, blueMode = 0;   // blueMode : 0 backverb (montée), 1 reverse (mot inversé)
+        void select (int i);
+        void setTool (int t);
+        int paintTypeFor (int card) const;
+        juce::String mixIdFor (int card) const;
+        static juce::Colour cardColour (int card);
+        static juce::String cardName (int card);
+        void runAutoAi();
+
+        // inspecteur
+        juce::OwnedArray<juce::Component> insp;
+        struct Lbl { juce::String text; juce::Rectangle<float> r; int style; };   // 0 étiquette, 1 valeur (paramètre)
+        std::vector<Lbl> inspLabels;
+        std::vector<std::pair<juce::Rectangle<float>, juce::String>> inspValues;   // valeur de paramètre sous un potard
+        void buildInspector();
+        juce::Rectangle<int> inspArea() const { return { 1364, 228, 540, 884 }; }
+
+        void setPage (int p) { select (p); }
+        void setColPage (int) {}
     };
 
     struct KnobSpec { juce::String id; float x, y, s; juce::String label; int kind; float ly; float fs; bool bipolar; };
@@ -118,7 +129,7 @@ private:
     Overlay overlay { *this };
     LicensePanel licensePanel { *this };
     AiFxPanel aiPanel { *this };
-    t2f::ui::HeaderButton aiBtn { "AI FX" };
+    t2f::ui::HeaderButton aiBtn { "AI FX" }, mainBtn { "MAIN" }, frBtn { "FR" }, enBtn { "EN" };
     friend struct AiFxPanel;
     t2f::ui::HeaderButton licenseBtn { "licence" };
     void updateLicenseButton();

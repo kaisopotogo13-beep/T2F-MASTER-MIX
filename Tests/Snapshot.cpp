@@ -16,13 +16,18 @@ int snapshotMain (const char* path, float scale)
     if (std::getenv ("T2F_SNAP_TRACK"))
         if (auto* tp = dynamic_cast<T2FMasterMixProcessor*> (p.get()))
         {
-            tp->fxTrack.setBlocks ({ { 4, 0, 16 }, { 0, 15, 16 }, { 2, 23, 24 }, { 3, 31, 32 }, { 1, 39, 40 }, { 2, 47, 48 }, { 4, 48, 56 } });
-            for (int q = 0; q < 4 * 44; ++q)
+            tp->fxTrack.setBlocks ({ { 7, 0, 16 }, { 0, 4, 4.5 }, { 2, 7, 8 }, { 3, 14, 15 }, { 1, 19.5, 20 }, { 5, 22, 24 }, { 8, 26, 28 }, { 4, 30, 32 }, { 6, 33, 36 }, { 2, 35.5, 36.5 } });
+            juce::Random rnd (7);
+            for (int i = 0; i < 44 * t2f::FxTrack::envPerQn; ++i)
             {
-                const double qq = q * 0.25; const bool voc = std::fmod (qq, 4.0) < 3.4;
-                tp->fxTrack.recordLevel (qq, voc ? 0.25f + 0.25f * (float) std::abs (std::sin (qq * 3.1)) : 0.01f);
+                const double qq = (double) i / t2f::FxTrack::envPerQn;
+                const double inBar = std::fmod (qq, 4.0);
+                const bool voc = inBar < 3.3 && ! (qq > 22.0 && qq < 24.5);
+                const double syl = 0.5 + 0.5 * std::sin (qq * 9.4) * std::sin (qq * 2.3 + 1.0);
+                const float v = voc ? (float) (0.05 + 0.5 * syl * syl + 0.08 * rnd.nextFloat()) : 0.004f * rnd.nextFloat();
+                tp->fxTrack.recordLevel (qq + 0.5 / t2f::FxTrack::envPerQn, v);
             }
-            tp->fxTrack.playPpq = 42.0;
+            tp->fxTrack.playPpq = 21.0;
         }
     if (auto* lg = std::getenv ("T2F_SNAP_LANG")) t2f::ui::langIndex() = std::atoi (lg);
     if (auto* tp = dynamic_cast<T2FMasterMixProcessor*> (p.get())) if (auto* lg = std::getenv ("T2F_SNAP_LANG")) tp->apvts.state.setProperty ("lang", std::atoi (lg), nullptr);

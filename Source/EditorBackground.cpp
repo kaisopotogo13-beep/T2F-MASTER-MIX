@@ -105,7 +105,7 @@ void T2FMasterMixEditor::Background::paint (juce::Graphics& g)
     {
         const R badge (500, 84, 88, 26);
         neonBox (g, badge, 6.0f, col::cyan, 0.9f);
-        g.setFont (font (15, W::bold)); neonText (g, "V2.0 PRO", badge, juce::Justification::centred, col::cyan, 0.8f);
+        g.setFont (font (15, W::bold)); neonText (g, "V2.0", badge, juce::Justification::centred, col::cyan, 0.8f);
     }
     text (g, tr ("PRESET:", "PRESET :"), { 682, 74, 100, 26 }, 19, W::semibold, juce::Colour (0xffc3c9d6));
 
@@ -224,7 +224,7 @@ void T2FMasterMixEditor::Background::paint (juce::Graphics& g)
     box (g, { 1275, 955, 623, 192 });
     h2 (g, tr ("FINAL LIMITER", "LIMITEUR FINAL"), 1291, 968);
     lb (g, tr ("CEILING", "PLAFOND"), 1292, 1000, 120, 14, col::label, juce::Justification::centredLeft);
-    lb (g, tr ("LOUDNESS", "VOLUME"), 1292, 1044, 120, 14, col::label, juce::Justification::centredLeft);
+    lb (g, tr ("DRIVE", "DRIVE"), 1292, 1044, 120, 14, col::label, juce::Justification::centredLeft);
     lb (g, tr ("LOUDNESS / LUFS", "VOLUME / LUFS"), 1627, 969, 200, 14, col::label, juce::Justification::centredLeft);
     {
         const char* marks[] = { "-36", "-30", "-24", "-18", "-14", "-9", "-6", "0", "+6" };
