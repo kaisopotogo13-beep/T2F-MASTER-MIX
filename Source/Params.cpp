@@ -161,6 +161,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     B (pid::panTrig,     juce::String::fromUTF8 ("Auto-Pan Déclencher"), false);
     C (pid::panDiv,      "Auto-Pan Division", panDivs(), 1);
     F (pid::panDepth,    "Auto-Pan Profondeur", pct, 70.0f, fmtPct);
+    B (pid::refTrig,     "Refrain (zone)", false);
+    F (pid::refSpread,   "Refrain + Doubler Spread", pct, 30.0f, fmtPct);
+    F (pid::refReverb,   juce::String::fromUTF8 ("Refrain + Réverb"), pct, 10.0f, fmtPct);
+    F (pid::refWidth,    "Refrain + Space Width", pct, 25.0f, fmtPct);
+    F (pid::refAir,      "Refrain + Air & Shine", pct, 20.0f, fmtPct);
+    F (pid::refDrive,    "Refrain + Saturation", pct, 15.0f, fmtPct);
     B (pid::radioOn,     "Radio", false);
     B (pid::radioTrig,   juce::String::fromUTF8 ("Radio Déclencher"), false);
     C (pid::radioType,   "Radio Type", radioTypes(), 0);

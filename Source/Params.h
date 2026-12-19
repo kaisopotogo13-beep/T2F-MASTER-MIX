@@ -120,6 +120,13 @@ namespace pid
     inline constexpr auto panTrig       = "autoPanTrigger";
     inline constexpr auto panDiv        = "autoPanDivision";
     inline constexpr auto panDepth      = "autoPanDepth";
+    // MIXAGE ADAPTATIF COUPLET / REFRAIN (v2.0) : décalages appliqués dans les zones REFRAIN
+    inline constexpr auto refTrig       = "refrainTrigger";
+    inline constexpr auto refSpread     = "refrainSpread";
+    inline constexpr auto refReverb     = "refrainReverb";
+    inline constexpr auto refWidth      = "refrainWidth";
+    inline constexpr auto refAir        = "refrainAir";
+    inline constexpr auto refDrive      = "refrainDrive";
     inline constexpr auto radioOn       = "radioOn";
     inline constexpr auto radioTrig     = "radioTrigger";
     inline constexpr auto radioType     = "radioType";

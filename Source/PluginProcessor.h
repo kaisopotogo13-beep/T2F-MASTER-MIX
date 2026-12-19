@@ -122,11 +122,13 @@ private:
       pRvOn, pRvMode, pRvLen, pRvPos, pRvVerb, pRvLevel,
       pEcOn, pEcMode, pEcStyle, pEcSync, pEcDiv, pEcMs, pEcFb, pEcLevel, pEcPing, pEcLow, pEcHigh, pEcDuck,
       pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel,
-      pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pBypClean, pBypPitch, pBypDyn, pBypSpace, pBypFinal, pCompMix, pTuneKey, pTuneType, pRetune, pHuman, pTsTrig, pTsLen, pTsCurve, pPanOn, pPanTrig, pPanDiv, pPanDepth, pRadioType, pRadioMix, pRadioDrive, pRadioNoise;
+      pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pBypClean, pBypPitch, pBypDyn, pBypSpace, pBypFinal, pCompMix, pTuneKey, pTuneType, pRetune, pHuman, pTsTrig, pTsLen, pTsCurve, pPanOn, pPanTrig, pPanDiv, pPanDepth, pRefTrig, pRefSpread, pRefReverb, pRefWidth, pRefAir, pRefDrive, pRadioType, pRadioMix, pRadioDrive, pRadioNoise;
 
     double sr = 48000.0;
     double chunkPpqOffset = 0.0;   // décalage de position quand l'hôte envoie un très grand bloc
     int trackBits = 0, trackBitsAi = 0;
+    int curBlock = 0;
+    juce::SmoothedValue<float> refrainSm;   // 0 = couplet, 1 = refrain (transition 150 ms)
     int maxBlock = 512, totalLatency = 0;
 
     t2f::dsp::DeClickPlosive declick;

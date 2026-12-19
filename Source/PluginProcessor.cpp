@@ -42,6 +42,8 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pRadioOn, pid::radioOn); bind (pRadioTrig, pid::radioTrig);
     bind (pBypClean, pid::bypClean); bind (pBypPitch, pid::bypPitch); bind (pBypDyn, pid::bypDyn); bind (pBypSpace, pid::bypSpace);
     bind (pBypFinal, pid::bypFinal); bind (pCompMix, pid::compMix);
+    bind (pRefTrig, pid::refTrig); bind (pRefSpread, pid::refSpread); bind (pRefReverb, pid::refReverb);
+    bind (pRefWidth, pid::refWidth); bind (pRefAir, pid::refAir); bind (pRefDrive, pid::refDrive);
     bind (pTsTrig, pid::tsTrig); bind (pTsLen, pid::tsLen); bind (pTsCurve, pid::tsCurve);
     bind (pPanOn, pid::panOn); bind (pPanTrig, pid::panTrig); bind (pPanDiv, pid::panDiv); bind (pPanDepth, pid::panDepth);
     bind (pTuneKey, pid::tuneKey); bind (pTuneType, pid::tuneType); bind (pRetune, pid::tuneRetune); bind (pHuman, pid::tuneHumanize); bind (pRadioType, pid::radioType); bind (pRadioMix, pid::radioMix);
@@ -106,6 +108,7 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     limiterLookahead = limiter.getLatency();
     limiter.setSoftOnly (liveActive);
     modeFade.reset (sr, 0.01); modeFade.setCurrentAndTargetValue (1.0f);
+    refrainSm.reset (sr, 0.15); refrainSm.setCurrentAndTargetValue (0.0f);
     aiActive = pAiOn.get() > 0.5f || fxTrack.hasAiBlocks();
     saturation.setOversampling (osActive);
     fadeState = 0;
@@ -146,14 +149,19 @@ void T2FMasterMixProcessor::readParameters()
     pitch.setScale ((int) pTuneKey.get(), t2f::tuneTypeMask ((int) pTuneType.get()));
     pitch.setStyle (pRetune.get() > 100.5f ? -1.0f : pRetune.get(), pHuman.get() * 0.01f);
     pitch.setParams (pTune.get() * 0.01f, (int) pScale.get(), pFormant.get(), prof.f0Min, prof.f0Max);
-    saturation.setParams ((int) pSatMode.get(), pSatDrive.get() * 0.01f);
-    doubler.setParams ((int) std::round (pVoices.get()), pSpread.get() * 0.01f, pDetune.get());
+    // ---- couplet / refrain : dans une zone REFRAIN, la voix s'ouvre (plus large, plus d'espace, plus d'air)
+    refrainSm.setTargetValue ((pRefTrig.get() > 0.5f || (trackBitsAi & 128) != 0) ? 1.0f : 0.0f);
+    const float rf = refrainSm.skip (curBlock);
+    auto clamp01 = [] (float v) { return juce::jlimit (0.0f, 1.0f, v); };
+    saturation.setParams ((int) pSatMode.get(), clamp01 ((pSatDrive.get() + rf * pRefDrive.get()) * 0.01f));
+    doubler.setParams ((int) std::round (pVoices.get()), clamp01 ((pSpread.get() + rf * pRefSpread.get()) * 0.01f), pDetune.get());
     comp.setParams (pCompAmt.get() * 0.01f, pRatio.get(), pAtk.get(), pRel.get());
     comp.setMix (pCompMix.get() * 0.01f);
     dynamicEq.setParams (pDeqDyn.get() > 0.5f, pDeqShelf.get() > 0.5f,
                          { pF1.get(), pF2.get(), pF3.get() }, { pG1.get(), pG2.get(), pG3.get() });
-    air.setParams (pAir.get() * 0.01f);
-    space.setParams (pRevMix.get() * 0.01f, pSize.get() * 0.01f, pDelay.get() * 0.01f, pWidth.get() * 0.01f);
+    air.setParams (clamp01 ((pAir.get() + rf * pRefAir.get()) * 0.01f));
+    space.setParams (clamp01 ((pRevMix.get() + rf * pRefReverb.get()) * 0.01f), pSize.get() * 0.01f, pDelay.get() * 0.01f,
+                     clamp01 ((pWidth.get() + rf * pRefWidth.get()) * 0.01f));
     limiter.setParams (pCeil.get(), pLimRel.get(), pLimDrive.get());
     radio.setParams (pRadioOn.get() > 0.5f || pRadioTrig.get() > 0.5f || (trackBitsAi & 16) != 0, (int) pRadioType.get(), pRadioMix.get() * 0.01f, pRadioDrive.get() * 0.01f, pRadioNoise.get() * 0.01f);
     {
@@ -231,6 +239,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                 trackBitsAi = fxTrack.bitsAt (ppqNow - pre * fxTrack.bpm.load() / 60.0 / sr);
             }
         }
+    curBlock = n;
     readParameters();
 
     float* L = buffer.getWritePointer (0);

@@ -13,14 +13,14 @@ namespace t2f
     // =========================================================================
     struct FxBlock
     {
-        int type = 0;           // 0 backverb, 1 reverse, 2 écho, 3 stutter, 4 radio, 5 tape stop, 6 auto-pan
+        int type = 0;           // 0 backverb, 1 reverse, 2 écho, 3 stutter, 4 radio, 5 tape stop, 6 auto-pan, 7 refrain
         double a = 0.0, b = 0.0; // début / fin en noires (ppq)
     };
 
     class FxTrack
     {
     public:
-        static constexpr int numTypes = 7, maxBlocks = 512;   // + 5 tape stop, 6 auto-pan
+        static constexpr int numTypes = 8, maxBlocks = 512;   // + 5 tape stop, 6 auto-pan, 7 refrain
         static constexpr int envPerQn = 4, envSize = envPerQn * 4 * 2000;   // une case par double-croche, 2000 mesures
 
         // ---- interface (fil de l'interface)
@@ -86,7 +86,7 @@ namespace t2f
             const juce::SpinLock::ScopedTryLockType tl (lock);
             if (! tl.isLocked()) return lastHasAi;
             bool h = false;
-            for (int i = 0; i < count && ! h; ++i) h = arr[(size_t) i].type != 4;   // tout sauf la radio passe par l'AI FX
+            for (int i = 0; i < count && ! h; ++i) h = arr[(size_t) i].type != 4 && arr[(size_t) i].type != 7;   // tout sauf la radio passe par l'AI FX
             lastHasAi = h;
             return h;
         }
