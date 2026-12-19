@@ -77,11 +77,13 @@ namespace
 int snapshotMain (const char* path, float scale);
 int promoMain (const char* voicePath, const char* outDir);
 int renderMain (int argc, char** argv);
+int sweepMain (const char* path);
 
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
     if (argc > 3 && juce::String (argv[1]) == "--render") return renderMain (argc, argv);
+    if (argc > 2 && juce::String (argv[1]) == "--sweep") return sweepMain (argv[2]);
     if (argc > 3 && juce::String (argv[1]) == "--promo") return promoMain (argv[2], argv[3]);
     if (argc > 2 && juce::String (argv[1]) == "--snapshot") return snapshotMain (argv[2], argc > 3 ? (float) std::atof (argv[3]) : 1.0f);
 
