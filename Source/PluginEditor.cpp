@@ -196,6 +196,10 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
               "UNMASK: route your beat to the plugin's SIDECHAIN input (FL Studio: mixer, sidechain to this track). When the beat fills the 1-4 kHz zone while you sing, the voice presence opens up (up to +5 dB) so it cuts through without getting louder.",
               "UNMASK : envoie ton instru dans l'entrée SIDECHAIN du plugin (FL Studio : table de mixage, « Sidechain to this track »). Quand l'instru remplit la zone 1-4 kHz pendant que tu chantes, la présence de la voix s'ouvre (jusqu'à +5 dB) : elle perce sans monter le volume.");
         unmaskPill->glow = [this] { return proc.unmaskBoostDb() / 5.0f; };
+        pill (riderPill, pid::rider, "RIDER", col::cyan, { 252, 266, 94, 22 },
+              "VOCAL RIDER (auto-leveler): every word comes out at the same level, quiet words up to +8 dB, shouted ones down to -6 dB. Only while you sing: breaths and silences are never pushed up.",
+              "VOCAL RIDER (niveleur auto) : chaque mot ressort au même niveau, les mots bas jusqu'à +8 dB, les mots criés jusqu'à -6 dB. Seulement quand tu chantes : les souffles et les silences ne sont jamais remontés.");
+        riderPill->glow = [this] { return std::abs (proc.riderGainDb()) / 6.0f; };
         unmaskPill->extra = [this] { return proc.sidechainConnected.load() ? juce::String ("SC") : juce::String::fromUTF8 ("SC ✕"); };
         routing = std::make_unique<RoutingBar> (s, pid::chainOrder);
         routing->title = tr ("CHAIN", "CHAÎNE");
@@ -567,6 +571,7 @@ void T2FMasterMixEditor::timerCallback()
     aBtn.repaint(); bBtn.repaint();
     scaleBtn.repaint(); voicesBtn.repaint(); osBtn.repaint();
     if (unmaskPill != nullptr) unmaskPill->repaint();
+    if (riderPill != nullptr) riderPill->repaint();
     overlay.repaint();
     if (++licenseTick % 60 == 0) updateLicenseButton();
     if (aiPanel.isVisible() && licenseTick % 2 == 0) aiPanel.repaint();

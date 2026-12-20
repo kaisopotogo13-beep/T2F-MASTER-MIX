@@ -105,6 +105,7 @@ public:
     const t2f::dsp::SpectralCleaner& spectral() const { return spectralCleaner; }
     const t2f::dsp::DynamicEQ& dynEq() const { return dynamicEq; }
     float unmaskBoostDb() const { return unmask.boostDisplay.load(); }
+    float riderGainDb() const { return rider.meterDb.load(); }
     float unmaskConflict() const { return unmask.masking.load(); }
     std::atomic<bool> sidechainConnected { false };
     double getCurrentSampleRate() const { return sr; }
@@ -129,7 +130,8 @@ private:
       pStOn, pStTarget, pStDiv, pStRep, pStFb, pStFx, pStLevel,
       pBvTrig, pRvTrig, pEcTrig, pStTrig, pRadioOn, pRadioTrig, pBypClean, pBypPitch, pBypDyn, pBypSpace, pBypFinal, pCompMix, pTuneKey, pTuneType, pRetune, pHuman, pTsTrig, pTsLen, pTsCurve, pPanOn, pPanTrig, pPanDiv, pPanDepth, pRefTrig, pRefSpread, pRefReverb, pRefWidth, pRefAir, pRefDrive, pRadioType, pRadioMix, pRadioDrive, pRadioNoise,
       pEnEcho, pEnBlue, pEnStutter, pEnTape, pEnDemon, pEnRadio, pTsMix, pTsDepth, pStGrid, pStPattern, pDemonTrig, pDemonPitch, pDemonMix, pDemonDrive,
-      pUnmask, pSatMix, pDblMix, pSpaceMix, pChain, pAdOn, pAdTrig, pAdDiv, pAdLevel, pAdVerb, pAdWidth, pEnAdlib;
+      pUnmask, pSatMix, pDblMix, pSpaceMix, pChain, pAdOn, pAdTrig, pAdDiv, pAdLevel, pAdVerb, pAdWidth, pEnAdlib,
+      pRider, pRiderTarget;
 
     double sr = 48000.0;
     double chunkPpqOffset = 0.0;   // décalage de position quand l'hôte envoie un très grand bloc
@@ -154,6 +156,7 @@ private:
     t2f::dsp::RadioFx radio;
     t2f::dsp::DemonFx demon;
     t2f::dsp::Unmask unmask;
+    t2f::dsp::VocalRider rider;
     int fxEnableMask() const noexcept;
     t2f::dsp::TruePeakLimiter limiter;
     t2f::dsp::LoudnessMeter inLoud, preLoud, outLoud;

@@ -209,6 +209,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout t2f::createParameterLayout()
     F (pid::adVerb,      juce::String::fromUTF8 ("Ad-lib Réverb"), pct, 35.0f, fmtPct);
     F (pid::adWidth,     "Ad-lib Gauche / Droite", pct, 65.0f, fmtPct);
     B (pid::enAdlib,     "Ad-lib actif", true);
+    F (pid::rider,       "Vocal Rider (Leveler)", pct, 0.0f, fmtPct);
+    F (pid::riderTarget, "Vocal Rider Cible", NormalisableRange<float> (-30.0f, -10.0f, 0.1f), -18.0f, [] (float v, int) { return juce::String (v, 1) + " dB"; });
 
     return layout;
 }

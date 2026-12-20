@@ -369,6 +369,87 @@ namespace t2f::dsp
 
     //==========================================================================
     // Air & Shine : plateau aigu doux + excitation harmonique très fine
+    //==========================================================================
+    // VOCAL RIDER (auto-leveler) : chaque mot ressort au même niveau.
+    // Placé juste après le débruitage / nettoyage (le bruit de fond est déjà parti) et avant le compresseur
+    // et le limiteur. Zéro latence.
+    //  - niveau court terme : RMS ~180 ms, comparé à une cible (−18 dBFS par défaut, ou celle trouvée par l'IA)
+    //  - anti-souffle : il n'agit que quand la voix chante (niveau > plancher de bruit + 10 dB et > −55 dBFS) ;
+    //    dans les silences et respirations, le gain revient doucement à 0 dB (jamais de souffle remonté)
+    //  - plage : +8 dB sur les mots bas, −6 dB sur les mots criés ; 40 ms quand ça baisse, 250 ms quand ça remonte
+    //  - calcul du gain tous les 16 échantillons, rampe linéaire entre deux : aucun clic
+    //==========================================================================
+    class VocalRider
+    {
+    public:
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate;
+            rms.set (sr, 180.0f, 180.0f);
+            fast.set (sr, 3.0f, 20.0f);   // détecteur rapide pour savoir si la voix chante (respirations repérées tout de suite)
+            holdLen = (int) std::round (0.08 * sr / ctlLen);   // 80 ms de maintien : les petits creux entre syllabes ne font pas pomper
+            const double ctlRate = sr / ctlLen;
+            floorUp = timeCoef (ctlRate, 3000.0f);   // le plancher de bruit remonte lentement dans les silences…
+            floorUpVoiced = timeCoef (ctlRate, 60000.0f);   // …et presque pas pendant le chant (sinon les mots bas passeraient pour du bruit)
+            floorDn = timeCoef (ctlRate, 150.0f);    // …et redescend vite
+            gAtk = timeCoef (ctlRate, 40.0f); gRel = timeCoef (ctlRate, 250.0f);
+            vadSm = timeCoef (ctlRate, 30.0f);
+            reset();
+        }
+        void reset()
+        {
+            rms.reset(); fast.reset(); noiseDb = -70.0f; gainDb = 0.0f; vad = 0.0f;
+            gNow = 1.0f; gStep = 0.0f; gTarget = 1.0f; ctl = 0; hold = 0;
+            meterDb.store (0.0f);
+        }
+        void setParams (float amount01, float targetDb) noexcept { amount = juce::jlimit (0.0f, 1.0f, amount01); target = targetDb; }
+
+        void process (float* const* data, int nch, int n) noexcept
+        {
+            nch = std::min (nch, 2);
+            if (amount <= 0.0005f && gainDb == 0.0f && gNow == 1.0f) { meterDb.store (0.0f); return; }
+            for (int i = 0; i < n; ++i)
+            {
+                float p = 0.0f;
+                for (int c = 0; c < nch; ++c) p = std::max (p, data[c][i] * data[c][i]);
+                const float e = rms.process (p), ef = fast.process (p);
+                if (ctl == 0)
+                {
+                    const float lvl = 10.0f * std::log10 (e + 1.0e-12f);    // niveau du mot (180 ms) : sert au nivellement
+                    const float lf  = 10.0f * std::log10 (ef + 1.0e-12f);   // niveau instantané : sert à savoir si ça chante
+                    // plancher de bruit : suit les creux du signal
+                    noiseDb = lf < noiseDb ? lf + floorDn * (noiseDb - lf) : lf + (vad > 0.35f ? floorUpVoiced : floorUp) * (noiseDb - lf);
+                    // la voix chante-t-elle ? (douce transition 0..1)
+                    float v = juce::jlimit (0.0f, 1.0f, (lf - (noiseDb + 10.0f)) / 6.0f) * juce::jlimit (0.0f, 1.0f, (lf + 55.0f) / 6.0f);
+                    if (v > 0.5f) hold = holdLen; else if (hold > 0) { --hold; v = 1.0f; }
+                    vad = v + vadSm * (vad - v);
+                    float want = 0.0f;
+                    if (vad > 0.35f) want = juce::jlimit (-6.0f, 8.0f, target - lvl) * amount * vad;
+                    gainDb = want < gainDb ? want + gAtk * (gainDb - want) : want + gRel * (gainDb - want);
+                    if (std::abs (gainDb) < 1.0e-4f && amount <= 0.0005f) gainDb = 0.0f;
+                    const float gNext = gainDb == 0.0f ? 1.0f : dbToGain (gainDb);
+                    gStep = (gNext - gNow) / (float) ctlLen; gTarget = gNext;
+                }
+                ctl = (ctl + 1) % ctlLen;
+                gNow += gStep;
+                if (ctl == 0) gNow = gTarget;
+                for (int c = 0; c < nch; ++c) data[c][i] *= gNow;
+            }
+            meterDb.store (gainDb);
+        }
+
+        std::atomic<float> meterDb { 0.0f };   // gain appliqué (dB), pour l'interface
+
+    private:
+        static constexpr int ctlLen = 16;
+        double sr = 48000.0;
+        Envelope rms, fast;
+        float amount = 0.0f, target = -18.0f, noiseDb = -70.0f, gainDb = 0.0f, vad = 0.0f;
+        float floorUp = 0.999f, floorUpVoiced = 0.9999f, floorDn = 0.99f, gAtk = 0.99f, gRel = 0.999f, vadSm = 0.9f;
+        float gNow = 1.0f, gStep = 0.0f, gTarget = 1.0f;
+        int ctl = 0, hold = 0, holdLen = 240;
+    };
+
     class AirShine
     {
     public:

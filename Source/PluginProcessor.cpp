@@ -55,6 +55,7 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pUnmask, pid::unmask); bind (pSatMix, pid::satMix); bind (pDblMix, pid::dblMix); bind (pSpaceMix, pid::spaceMix); bind (pChain, pid::chainOrder);
     bind (pAdOn, pid::adOn); bind (pAdTrig, pid::adTrig); bind (pAdDiv, pid::adDiv); bind (pAdLevel, pid::adLevel); bind (pAdVerb, pid::adVerb);
     bind (pAdWidth, pid::adWidth); bind (pEnAdlib, pid::enAdlib);
+    bind (pRider, pid::rider); bind (pRiderTarget, pid::riderTarget);
 
     loadPreset (0);
     undo.clearUndoHistory();
@@ -139,6 +140,7 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     for (auto& d : dryDelay) d.prepare (maxLat + maxBlock + 16);
     for (auto* g : { &gbClean, &gbPitch, &gbSat, &gbComp, &gbEq, &gbSpace, &gbFinal, &mixDbl, &mixSpace }) g->prepare (sr, maxLat + maxBlock + 16);
     unmask.prepare (sr, maxLat + maxBlock + 16);
+    rider.prepare (sr);
     activeOrderIdx = juce::jlimit (0, 119, juce::roundToInt (pChain.get()));
     activeOrder = t2f::chainFromIndex (activeOrderIdx);
     dryBuf.setSize (2, maxBlock, false, true, true);
@@ -553,6 +555,9 @@ void T2FMasterMixProcessor::runBlock (int block, juce::AudioBuffer<float>& buffe
                 spectralCleaner.process (data, nch, n);
                 lat = declick.getLatency() + denoiser.getLatency() + spectralCleaner.getLatency();
             }
+            // VOCAL RIDER : après le nettoyage (le bruit est parti), avant le compresseur et le limiteur
+            rider.setParams (pRider.get() * 0.01f, pRiderTarget.get());
+            rider.process (data, nch, n);
             clarity.process (data, nch, n);
             gbClean.mix (data, nch, n, lat, pBypClean.get() > 0.5f);
             latSoFar += lat;

@@ -19,7 +19,7 @@ namespace
     }
 
     // voix : impulsions glottiques filtrées (formants), syllabes de 0,85 s toutes les 1,2 s
-    juce::AudioBuffer<float> voice (double sr, double sec)
+    juce::AudioBuffer<float> voice (double sr, double sec, double period = 1.2, double onLen = 0.85)
     {
         const int n = (int) (sr * sec);
         juce::AudioBuffer<float> b (2, n);
@@ -31,7 +31,7 @@ namespace
         for (int i = 0; i < n; ++i)
         {
             const double t = i / sr;
-            const bool on = std::fmod (t, 1.2) < 0.85;
+            const bool on = std::fmod (t, period) < onLen;
             ph += 150.0 / sr; float s = 0;
             if (ph >= 1.0) { ph -= 1.0; s = on ? 1.0f : 0.0f; }
             const float v = 0.5f * (f1.processSample (s) + 0.6f * f2.processSample (s) + 0.3f * f3.processSample (s));
@@ -332,6 +332,80 @@ int v2cTests()
         }
         maxD = maxDiff (a, b);
         check (maxD == 0.0f, juce::String::formatted ("Limiteur (file monotone) : identique à l'ancien calcul (écart max %.1e)", maxD));
+    }
+    // 9) VOCAL RIDER : phrases fortes / faibles ramenées au même niveau, souffle des silences jamais remonté
+    {
+        // phrases de 0,85 s, puis 0,75 s de souffle seul (respiration)
+        const double per = 1.6;
+        const int n = (int) (sr * 16.0);
+        juce::AudioBuffer<float> x (2, n);
+        juce::Random rnd (3);
+        const auto base = voice (sr, 16.0, per, 0.85);
+        // phrases de 0,85 s toutes les 1,2 s : une forte (~-14 dBFS RMS), une faible (18 dB plus bas)… + souffle constant à -66 dB
+        float norm = 1.0f;
+        {
+            double e = 0; const int a0 = (int) (0.2 * sr), a1 = (int) (0.8 * sr);
+            for (int i = a0; i < a1; ++i) e += (double) base.getSample (0, i) * base.getSample (0, i);
+            norm = (float) (std::pow (10.0, -14.0 / 20.0) / std::sqrt (e / (a1 - a0) + 1e-20)) * 0.5f;
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const int phrase = (int) ((i / sr) / per);
+            const float g = (phrase % 2 == 0) ? 1.0f : 0.125f;   // -18 dB d'écart
+            const float noise = (rnd.nextFloat() * 2 - 1) * 0.0005f;
+            for (int c = 0; c < 2; ++c) x.setSample (c, i, base.getSample (c, i) * g * 2.0f * norm + noise);
+        }
+        auto phraseDb = [&] (const juce::AudioBuffer<float>& b, int k)
+        {
+            const int a0 = (int) ((k * per + 0.2) * sr), a1 = (int) ((k * per + 0.8) * sr);
+            double e = 0; for (int i = a0; i < a1; ++i) e += (double) b.getSample (0, i) * b.getSample (0, i);
+            return (float) (10.0 * std::log10 (e / (a1 - a0) + 1e-20));
+        };
+        auto gapDb = [&] (const juce::AudioBuffer<float>& b, int k)
+        {
+            const int a0 = (int) ((k * per + 1.15) * sr), a1 = (int) ((k * per + 1.55) * sr);   // de 0,3 à 0,7 s après la phrase
+            double e = 0; for (int i = a0; i < a1; ++i) e += (double) b.getSample (0, i) * b.getSample (0, i);
+            return (float) (10.0 * std::log10 (e / (a1 - a0) + 1e-20));
+        };
+        juce::AudioBuffer<float> y (x);
+        t2f::dsp::VocalRider r; r.prepare (sr); r.setParams (1.0f, -18.0f);
+        float maxStep = 0.0f, prevG = 1.0f;
+        for (int off = 0; off < n; off += block)
+        {
+            const int len = std::min (block, n - off);
+            float* d2[2] { y.getWritePointer (0, off), y.getWritePointer (1, off) };
+            r.process (d2, 2, len);
+
+            for (int i = 0; i < len; ++i)
+            {
+                const float in = x.getSample (0, off + i);
+                const float inPrev = off + i > 0 ? x.getSample (0, off + i - 1) : 0.0f;
+                if (std::abs (in) > 0.001f && std::abs (inPrev) > 0.001f)
+                {
+                    const float g = y.getSample (0, off + i) / in, gp = y.getSample (0, off + i - 1) / inPrev;
+                    maxStep = std::max (maxStep, std::abs (g - gp));
+                }
+                juce::ignoreUnused (prevG);
+            }
+        }
+        // phrases 4 à 9 (après la mise en route)
+        const float before = (phraseDb (x, 4) + phraseDb (x, 6) + phraseDb (x, 8)) / 3 - (phraseDb (x, 5) + phraseDb (x, 7) + phraseDb (x, 9)) / 3;
+        const float after  = (phraseDb (y, 4) + phraseDb (y, 6) + phraseDb (y, 8)) / 3 - (phraseDb (y, 5) + phraseDb (y, 7) + phraseDb (y, 9)) / 3;
+        float gapUp = -100.0f;
+        for (int k = 4; k < 9; ++k) gapUp = std::max (gapUp, gapDb (y, k) - gapDb (x, k));
+        check (after < before - 8.0f && gapUp < 3.0f && maxStep < 0.01f,
+               juce::String::formatted ("Vocal Rider : écart fort / faible %.1f dB → %.1f dB, respirations entre les phrases max %+.1f dB, saut de gain max %.4f",
+                                        before, after, gapUp, maxStep));
+        // dans un long silence (souffle seul), le gain revient à 0 dB
+        juce::AudioBuffer<float> hiss (2, (int) (sr * 4));
+        for (int i = 0; i < hiss.getNumSamples(); ++i) for (int c = 0; c < 2; ++c) hiss.setSample (c, i, (rnd.nextFloat() * 2 - 1) * 0.0005f);
+        for (int off = 0; off < hiss.getNumSamples(); off += block)
+        {
+            const int len = std::min (block, hiss.getNumSamples() - off);
+            float* d2[2] { hiss.getWritePointer (0, off), hiss.getWritePointer (1, off) };
+            r.process (d2, 2, len);
+        }
+        check (std::abs (r.meterDb.load()) < 0.5f, juce::String::formatted ("Vocal Rider : souffle seul pendant 4 s → gain %+.2f dB (pas de remontée)", r.meterDb.load()));
     }
     return fails;
 }

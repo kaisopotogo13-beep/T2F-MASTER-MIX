@@ -161,6 +161,8 @@ namespace pid
     inline constexpr auto adVerb        = "adlibReverb";
     inline constexpr auto adWidth       = "adlibWidth";
     inline constexpr auto enAdlib       = "fxAdlibEnable";
+    inline constexpr auto rider         = "riderAmount";     // Vocal Rider (auto-leveler)
+    inline constexpr auto riderTarget   = "riderTarget";
 }
 
 namespace t2f
