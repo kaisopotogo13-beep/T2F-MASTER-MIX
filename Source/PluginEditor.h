@@ -7,7 +7,9 @@
 #include "ui/Displays.h"
 #include "License.h"
 
-class T2FMasterMixEditor : public juce::AudioProcessorEditor, private juce::Timer
+#include "ui/StandaloneBar.h"
+
+class T2FMasterMixEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
     explicit T2FMasterMixEditor (T2FMasterMixProcessor&);
@@ -18,6 +20,19 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
 
     static constexpr int baseW = 1928, baseH = 1172;
+    // logiciel autonome : barre d'import / lecture / export au-dessus de l'interface
+    std::unique_ptr<t2f::ui::StandaloneBar> sbar;
+    int topH() const { return sbar != nullptr ? t2f::ui::StandaloneBar::barH : 0; }
+    int fullH() const { return baseH + topH(); }
+    bool isInterestedInFileDrag (const juce::StringArray& files) override
+    {
+        if (sbar == nullptr) return false;
+        for (auto& f : files) if (t2f::ui::StandaloneBar::isAudio (f)) return true;
+        return false;
+    }
+    void fileDragEnter (const juce::StringArray&, int, int) override { if (sbar) { sbar->dropHover = true; sbar->repaint(); } }
+    void fileDragExit (const juce::StringArray&) override { if (sbar) { sbar->dropHover = false; sbar->repaint(); } }
+    void filesDropped (const juce::StringArray& files, int, int) override { if (sbar) { sbar->dropHover = false; sbar->filesDropped (files); } }
     void refreshDisplays() { timerCallback(); }   // utilisé par les tests
     void openLicensePanel() { licensePanel.open(); }
     void openAiPanel() { aiPanel.setVisible (true); aiPanel.toFront (false); }

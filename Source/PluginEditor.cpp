@@ -414,13 +414,19 @@ T2FMasterMixEditor::T2FMasterMixEditor (T2FMasterMixProcessor& pr)
     lufsShort.minDb = lufsMomentary.minDb = -36.0f; lufsShort.maxDb = lufsMomentary.maxDb = 6.0f;
     lufsShort.border = lufsMomentary.border = true;
 
+    // logiciel autonome : barre Voix / Prod / lecture / export en haut (jamais dans le VST3 / AU)
+    if (proc.engine.isEnabled())
+    {
+        sbar = std::make_unique<t2f::ui::StandaloneBar> (proc);
+        addAndMakeVisible (*sbar);
+    }
     // taille de l'interface : redimensionnable, proportions fixes
     setResizable (true, true);
-    setResizeLimits ((int) (baseW * 0.4f), (int) (baseH * 0.4f), baseW, baseH);
-    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH);
+    setResizeLimits ((int) (baseW * 0.4f), (int) (fullH() * 0.4f), baseW, fullH());
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / fullH());
     uiScale = juce::jlimit (0.4f, 1.0f, (float) (double) proc.apvts.state.getProperty ("uiScale", 0.65));
     langIndex() = juce::jlimit (0, 1, (int) proc.apvts.state.getProperty ("lang", langIndex().load()));
-    setSize ((int) (baseW * uiScale), (int) (baseH * uiScale));
+    setSize ((int) (baseW * uiScale), (int) (fullH() * uiScale));
 
     gl.setComponentPaintingEnabled (true);
     gl.setContinuousRepainting (false);
@@ -461,7 +467,7 @@ void T2FMasterMixEditor::setUiScale (float s)
 {
     uiScale = s;
     proc.apvts.state.setProperty ("uiScale", s, nullptr);
-    setSize ((int) (baseW * s), (int) (baseH * s));
+    setSize ((int) (baseW * s), (int) (fullH() * s));
 }
 
 //==============================================================================
@@ -469,7 +475,12 @@ void T2FMasterMixEditor::resized()
 {
     const float s = (float) getWidth() / (float) baseW;
     root.setBounds (0, 0, baseW, baseH);
-    root.setTransform (juce::AffineTransform::scale (s));
+    root.setTransform (juce::AffineTransform::scale (s).translated (0.0f, (float) topH() * s));
+    if (sbar != nullptr)
+    {
+        sbar->setBounds (0, 0, baseW, t2f::ui::StandaloneBar::barH);
+        sbar->setTransform (juce::AffineTransform::scale (s));
+    }
     if (std::abs (s - uiScale) > 0.001f) { uiScale = s; proc.apvts.state.setProperty ("uiScale", s, nullptr); }
 
     background.setBounds (0, 0, baseW, baseH);

@@ -79,6 +79,8 @@ int promoMain (const char* voicePath, const char* outDir);
 int renderMain (int argc, char** argv);
 int sweepMain (const char* path);
 int v2cTests();
+int engineTests();
+int automixMain (const char*, const char*);
 
 int main (int argc, char** argv)
 {
@@ -86,6 +88,8 @@ int main (int argc, char** argv)
     if (argc > 3 && juce::String (argv[1]) == "--render") return renderMain (argc, argv);
     if (argc > 2 && juce::String (argv[1]) == "--sweep") return sweepMain (argv[2]);
     if (argc > 3 && juce::String (argv[1]) == "--promo") return promoMain (argv[2], argv[3]);
+    if (argc > 3 && juce::String (argv[1]) == "--automix") return automixMain (argv[2], argv[3]);
+    if (argc > 1 && juce::String (argv[1]) == "--engine") { const int f = engineTests(); std::printf ("\n%s : %d échec(s)\n", f == 0 ? "TOUT EST BON" : "PROBLÈMES", f); return f == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--v2c") { const int f = v2cTests(); std::printf ("\n%s : %d échec(s)\n", f == 0 ? "TOUT EST BON" : "PROBLÈMES", f); return f == 0 ? 0 : 1; }
     if (argc > 2 && juce::String (argv[1]) == "--snapshot") return snapshotMain (argv[2], argc > 3 ? (float) std::atof (argv[3]) : 1.0f);
 
@@ -278,6 +282,7 @@ int main (int argc, char** argv)
     }
 
     failures += v2cTests();
+    failures += engineTests();
     std::printf ("\n%s : %d échec(s)\n", failures == 0 ? "TOUT EST BON" : "PROBLÈMES", failures);
     return failures == 0 ? 0 : 1;
 }

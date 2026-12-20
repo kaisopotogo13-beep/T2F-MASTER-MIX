@@ -56,6 +56,7 @@ T2FMasterMixProcessor::T2FMasterMixProcessor()
     bind (pAdOn, pid::adOn); bind (pAdTrig, pid::adTrig); bind (pAdDiv, pid::adDiv); bind (pAdLevel, pid::adLevel); bind (pAdVerb, pid::adVerb);
     bind (pAdWidth, pid::adWidth); bind (pEnAdlib, pid::enAdlib);
     bind (pRider, pid::rider); bind (pRiderTarget, pid::riderTarget);
+    engine.setEnabled (wrapperType == wrapperType_Standalone);
 
     loadPreset (0);
     undo.clearUndoHistory();
@@ -141,6 +142,7 @@ void T2FMasterMixProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     for (auto* g : { &gbClean, &gbPitch, &gbSat, &gbComp, &gbEq, &gbSpace, &gbFinal, &mixDbl, &mixSpace }) g->prepare (sr, maxLat + maxBlock + 16);
     unmask.prepare (sr, maxLat + maxBlock + 16);
     rider.prepare (sr);
+    engine.prepare (sr, maxBlock);
     activeOrderIdx = juce::jlimit (0, 119, juce::roundToInt (pChain.get()));
     activeOrder = t2f::chainFromIndex (activeOrderIdx);
     dryBuf.setSize (2, maxBlock, false, true, true);
@@ -247,8 +249,19 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     // ---- position de lecture du logiciel : la PISTE FX déclenche ses effets ici
     trackBits = 0; trackBitsAi = 0;
     bool hostPlaying = false; double ppqNow = 0.0;
-    if (auto* ph = getPlayHead())
-        if (auto pos = ph->getPosition())
+    // logiciel autonome avec des fichiers : la voix importée remplace l'entrée micro, la prod part en sidechain
+    double eBpm = 120.0, ePpq = 0.0; bool ePlay = false;
+    engineBlock = engine.beginBlock (buffer.getArrayOfWritePointers(), nch, n, eBpm, ePpq, ePlay);
+    juce::Optional<juce::AudioPlayHead::PositionInfo> posInfo;
+    if (engineBlock)
+    {
+        juce::AudioPlayHead::PositionInfo pi; pi.setBpm (eBpm); pi.setIsPlaying (ePlay); pi.setPpqPosition (ePpq);
+        pi.setTimeSignature (juce::AudioPlayHead::TimeSignature { 4, 4 });
+        posInfo = pi;
+    }
+    else if (auto* ph = getPlayHead()) posInfo = ph->getPosition();
+    if (posInfo.hasValue())
+        if (auto pos = posInfo)
         {
             if (auto bpm = pos->getBpm()) { space.setTempo (*bpm); aifx.setTempo (*bpm); fxTrack.bpm = *bpm; }
             if (auto ts = pos->getTimeSignature()) { fxTrack.sigNum = ts->numerator; fxTrack.sigDen = ts->denominator; }
@@ -352,6 +365,7 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                 if (first + scCh > buffer.getNumChannels()) scCh = 0;
                 for (int c = 0; c < scCh; ++c) scPtr[c] = buffer.getReadPointer (first + c);
             }
+        if (engineBlock) { scCh = 2; scPtr[0] = engine.sidechain()[0]; scPtr[1] = engine.sidechain()[1]; }   // la prod importée
         sidechainConnected.store (scCh > 0);
         int latSoFar = 0;
         for (int k = 0; k < 5; ++k) runBlock (activeOrder[(size_t) k], buffer, data, nch, n, scCh > 0 ? scPtr : nullptr, scCh, latSoFar);
@@ -441,6 +455,9 @@ void T2FMasterMixProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     for (int b = 0; b < 3; ++b) meters.deqApplied[(size_t) b].store (deq[(size_t) b]);
 
     // charge processeur : temps de calcul / durée du bloc
+    // logiciel autonome : la prod (alignée sur la voix traitée) est ajoutée, puis le limiteur de sécurité -1 dBTP
+    if (engineBlock) engine.endBlock (data, nch, n, totalLatency);
+
     const double used = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - cpuStart);
     const float load = (float) (used / (n / sr));
     cpuLoad.store (0.9f * cpuLoad.load() + 0.1f * load);

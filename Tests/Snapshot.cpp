@@ -40,8 +40,23 @@ int snapshotMain (const char* path, float scale)
             juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile ("pitch.png"));
             f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
         }
+    // T2F_SNAP_STANDALONE : la barre du logiciel autonome (avec des fichiers d'exemple si T2F_SNAP_FILES="voix|prod")
+    if (std::getenv ("T2F_SNAP_STANDALONE"))
+        if (auto* tp = dynamic_cast<T2FMasterMixProcessor*> (p.get()))
+        {
+            tp->engine.setEnabled (true);
+            tp->prepareToPlay (48000.0, 512);
+            if (auto* fl = std::getenv ("T2F_SNAP_FILES"))
+            {
+                auto parts = juce::StringArray::fromTokens (juce::String::fromUTF8 (fl), "|", "");
+                tp->engine.loadNow (parts, t2f::StandaloneEngine::Slot::autoDetect);
+                tp->engine.pos = (juce::int64) (48000.0 * 37.0);
+                tp->engine.bpmA = 90.0;
+            }
+        }
     std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-    ed->setSize ((int) (1928 * scale), (int) (1172 * scale));
+    const int extraH = std::getenv ("T2F_SNAP_STANDALONE") ? t2f::ui::StandaloneBar::barH : 0;
+    ed->setSize ((int) (1928 * scale), (int) ((1172 + extraH) * scale));
     for (int k = 0; k < 400; ++k)
     {
         for (int i = 0; i < 512; ++i)

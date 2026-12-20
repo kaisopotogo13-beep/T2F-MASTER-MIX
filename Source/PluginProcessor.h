@@ -14,6 +14,7 @@
 #include "dsp/Radio.h"
 #include "dsp/Demon.h"
 #include "dsp/Unmask.h"
+#include "StandaloneEngine.h"
 #include "FxTrack.h"
 
 // Tampon circulaire sans verrou : audio -> interface (spectre)
@@ -157,6 +158,10 @@ private:
     t2f::dsp::DemonFx demon;
     t2f::dsp::Unmask unmask;
     t2f::dsp::VocalRider rider;
+public:
+    // mode logiciel autonome : import voix + prod, lecture, export (inactif dans le VST3 / AU)
+    t2f::StandaloneEngine engine;
+private:
     int fxEnableMask() const noexcept;
     t2f::dsp::TruePeakLimiter limiter;
     t2f::dsp::LoudnessMeter inLoud, preLoud, outLoud;
@@ -172,6 +177,7 @@ private:
     bool aiActive = false;
     int fadeState = 0;          // 0 = normal, 1 = fondu de sortie en cours, 2 = silence le temps de vider les modules (nouvel ordre)
     int holdSamples = 0;
+    bool engineBlock = false;
     juce::SmoothedValue<float> modeFade;   // fondu de bascule (10 ms, indépendant de la taille du bloc)
 
     // bypass d'un grand module : fondu entre le traité et le direct retardé de la latence du module
